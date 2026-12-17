@@ -1,7 +1,10 @@
+import net from "node:net";
 import { randomUUID } from "node:crypto";
 import { pool } from "@/db";
-import { getBridge, getSetting, setSetting, type BridgeRow } from "./store";
+import { getBridge, getSetting, listBridges, setSetting, type BridgeRow } from "./store";
 import { probeEndpoint } from "./netmon";
+import { sh } from "./system";
+import type { PingMode } from "./routing";
 import { CDNS, PROTOS, normalizeCleanIpMap, type CleanIpMap, type Cdn, type DomainSet, type Proto } from "./types";
 
 export interface CleanIp {
@@ -63,6 +66,7 @@ function ipToInt(ip: string): number {
   const p = ip.split(".").map(Number);
   return (((p[0] << 24) >>> 0) + (p[1] << 16) + (p[2] << 8) + p[3]) >>> 0;
 }
+
 function intToIp(n: number): string {
   return [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join(".");
 }
@@ -300,10 +304,9 @@ export interface ReprobeResult {
 
 const REPROBING = new Set<string>();
 const REPROBE_CONCURRENCY = 12;
-const REPROBE_MAX = 200;
 
 /**
- * آی‌پی‌های فعلی همین بریج را دوباره probe می‌کند:
+ * آی‌پی‌های فعلی ذخیره‌شده را دوباره با همان روش اسکن (دامنه‌ی خنثی CDN و xhttp) probe می‌کند:
  * سالم‌ها با پینگ جدید آپدیت، مرده‌ها از لیست حذف می‌شوند.
  */
 export async function reprobeCleanIps(bridgeId: string): Promise<ReprobeResult> {
@@ -318,35 +321,34 @@ export async function reprobeCleanIps(bridgeId: string): Promise<ReprobeResult> 
   let alive = 0;
   let removed = 0;
   try {
-    const jobs: { cdn: Cdn; proto: Proto; ip: string }[] = [];
+    const jobs: { cdn: Cdn; proto: Proto; ip: string; port: number }[] = [];
     for (const cdn of CDNS) {
       const prov = bridge.cdn.providers[cdn];
       if (!prov || !prov.enabled) continue;
       if (!prov.address && !prov.domain) continue;
       for (const proto of PROTOS) {
         const ps = bridge.cdn.protocols[proto];
-        if (!ps || !ps.enabled || !ps.port || !ps.path) continue;
+        if (!ps || !ps.enabled || !ps.port) continue;
         const list = await listCleanIps(cdn, proto);
-        for (const it of list) jobs.push({ cdn, proto, ip: it.ip });
+        for (const it of list) jobs.push({ cdn, proto, ip: it.ip, port: ps.port });
       }
     }
     if (!jobs.length) return { ok: true, probed: 0, alive: 0, removed: 0 };
 
-    const slice = jobs.slice(0, REPROBE_MAX);
-    for (let i = 0; i < slice.length; i += REPROBE_CONCURRENCY) {
-      const batch = slice.slice(i, i + REPROBE_CONCURRENCY);
+    for (let i = 0; i < jobs.length; i += REPROBE_CONCURRENCY) {
+      const batch = jobs.slice(i, i + REPROBE_CONCURRENCY);
       await Promise.all(
         batch.map(async (j) => {
-          const prov = bridge.cdn.providers[j.cdn];
-          const ps = bridge.cdn.protocols[j.proto];
+          const neutral = NEUTRAL[j.cdn];
           try {
             const dd: DomainSet = {
-              ...prov,
+              enabled: true,
+              domain: neutral.host,
               address: j.ip,
-              host: prov.host || prov.domain,
-              sni: prov.sni || prov.domain,
+              host: neutral.host,
+              sni: neutral.sni,
             };
-            const r = await probeEndpoint(dd, j.proto, ps.port, ps.path);
+            const r = await probeEndpoint(dd, "xhttp", j.port, neutral.path);
             probed++;
             if (r.ok && r.ms !== null) {
               alive++;
@@ -365,4 +367,125 @@ export async function reprobeCleanIps(bridgeId: string): Promise<ReprobeResult> 
   } finally {
     REPROBING.delete(bridgeId);
   }
+}
+
+// ───── تست پینگ آی‌پی‌های تمیز (TCP / HTTP / Real) ─────
+
+export interface CleanPingRow {
+  ip: string;
+  ok: boolean;
+  ms: number | null;
+  code: number;
+  error?: string;
+}
+
+const PING_CONCURRENCY = 12;
+const PING_MARK = "__WN__";
+const PING_CDN_ONLY_CODES = [401, 403, 407, 429];
+const PING_HTML_RE = /<html|<!doctype|cloudflare|cf-ray/i;
+const PING_CHALLENGE_RE = /^cf-mitigated:\s*challenge/im;
+
+function tcpConnect(ip: string, port: number, timeoutMs = 4000): Promise<{ ok: boolean; ms: number | null }> {
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const s = net.connect({ host: ip, port });
+    let done = false;
+    const end = (ok: boolean) => {
+      if (done) return;
+      done = true;
+      s.destroy();
+      resolve({ ok, ms: ok ? Date.now() - t0 : null });
+    };
+    s.setTimeout(timeoutMs);
+    s.once("connect", () => end(true));
+    s.once("timeout", () => end(false));
+    s.once("error", () => end(false));
+  });
+}
+
+/** اندازه‌گیری HTTP (time_total) از طریق یک IP مشخص با دامنه‌ی خنثی CDN. */
+async function httpProbe(
+  ip: string,
+  port: number,
+  host: string,
+  sni: string,
+  path: string,
+): Promise<{ ok: boolean; ms: number | null; code: number }> {
+  const target = `-H 'Host: ${host}' --connect-to '${sni}:${port}:${ip}:${port}' 'https://${sni}:${port}${path}'`;
+  const r = await sh(
+    `curl -sk -D - --max-time 8 -o - -w '\\n${PING_MARK}%{http_code} %{time_total}' ${target} 2>/dev/null`,
+    12000,
+  );
+  const i = r.stdout.lastIndexOf(PING_MARK);
+  const raw = i >= 0 ? r.stdout.slice(0, i) : r.stdout;
+  const [c, t] = (i >= 0 ? r.stdout.slice(i + PING_MARK.length) : "").trim().split(" ");
+  const code = Number(c) || 0;
+  const ms = code && t ? Math.round(Number(t) * 1000) : null;
+  const cut = raw.indexOf("\r\n\r\n");
+  const head = cut >= 0 ? raw.slice(0, cut) : raw;
+  const body = cut >= 0 ? raw.slice(cut + 4, cut + 4004) : "";
+  if (PING_CHALLENGE_RE.test(head)) return { ok: false, ms: null, code };
+  const fromCdn = PING_CDN_ONLY_CODES.includes(code) && PING_HTML_RE.test(body);
+  const ok = code >= 100 && code < 500 && !fromCdn;
+  return { ok, ms: ok ? ms : null, code };
+}
+
+/**
+ * تست پینگ همه‌ی آی‌پی‌های ذخیره‌شده‌ی یک (CDN، پروتکل).
+ * - tcp: فقط اتصال TCP به IP روی پورت همان پروتکل
+ * - http: یک درخواست HTTPS کامل با دامنه‌ی خنثی CDN (time_total)
+ * - real: time_starttransfer با همان روش اسکن (probeEndpoint روی xhttp)
+ */
+export async function pingCleanIps(
+  cdn: Cdn,
+  proto: Proto,
+  mode: PingMode,
+): Promise<{ rows: CleanPingRow[]; error?: string }> {
+  const stored = await listCleanIps(cdn, proto);
+  if (!stored.length) return { rows: [] };
+
+  const bridges = await listBridges();
+  let port = 0;
+  for (const b of bridges) {
+    const ps = b.cdn.protocols[proto];
+    if (ps?.enabled && ps.port) {
+      port = ps.port;
+      break;
+    }
+  }
+  if (!port) return { rows: [], error: "پورت این پروتکل روی بریج تنظیم نشده است." };
+
+  const neutral = NEUTRAL[cdn];
+  const rows: CleanPingRow[] = new Array(stored.length);
+
+  for (let i = 0; i < stored.length; i += PING_CONCURRENCY) {
+    const batch = stored.slice(i, i + PING_CONCURRENCY);
+    await Promise.all(
+      batch.map(async (it, k) => {
+        const idx = i + k;
+        try {
+          if (mode === "tcp") {
+            const r = await tcpConnect(it.ip, port);
+            rows[idx] = { ip: it.ip, ok: r.ok, ms: r.ms, code: 0, error: r.ok ? undefined : "timeout" };
+          } else if (mode === "http") {
+            const r = await httpProbe(it.ip, port, neutral.host, neutral.sni, neutral.path);
+            rows[idx] = { ip: it.ip, ok: r.ok, ms: r.ms, code: r.code, error: r.ok ? undefined : "ناموفق" };
+          } else {
+            const dd: DomainSet = {
+              enabled: true,
+              domain: neutral.host,
+              address: it.ip,
+              host: neutral.host,
+              sni: neutral.sni,
+            };
+            const r = await probeEndpoint(dd, "xhttp", port, neutral.path);
+            rows[idx] = { ip: it.ip, ok: r.ok, ms: r.ms, code: r.code, error: r.ok ? undefined : "ناموفق" };
+          }
+        } catch {
+          rows[idx] = { ip: it.ip, ok: false, ms: null, code: 0, error: "خطا" };
+        }
+      }),
+    );
+  }
+  return { rows };
 }
