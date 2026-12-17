@@ -252,7 +252,7 @@ export default function CleanIpsView() {
 
         <section className="glass p-4 sm:p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="text-sm font-bold">{items.length} آی‌پی تمیز ذخیره‌شده</div>
+            <div className="text-sm font-bold"> آی‌پی تمیز ذخیره‌شده - {items.length} عدد </div>
             <div className="flex items-center gap-3">
               <span className="text-xs text-slate-500">
                 {CDN_LABEL[cdn]} · {PROTO_LABEL[proto]}
