@@ -28,7 +28,7 @@ import {
   type CleanIpMap,
   type Proto,
 } from "@/lib/types";
-import { getCleanIpMap, listCleanIps, setBridgeCleanIp, type CleanIp } from "@/lib/cleanips";
+import { getCleanIpMap, listCleanIps, reprobeCleanIps, setBridgeCleanIp, type CleanIp } from "@/lib/cleanips";
 import {
   getCleanAutoMap,
   setCleanAuto,
