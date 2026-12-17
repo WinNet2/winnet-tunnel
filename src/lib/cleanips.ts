@@ -115,7 +115,13 @@ export async function listCleanIps(cdn?: Cdn, proto?: Proto): Promise<CleanIp[]>
   }));
 }
 
-export async function upsertCleanIp(ip: string, cdn: Cdn, proto: Proto, latencyMs: number, code: number): Promise<void> {
+export async function upsertCleanIp(
+  ip: string,
+  cdn: Cdn,
+  proto: Proto,
+  latencyMs: number | null,
+  code: number,
+): Promise<void> {
   await pool.query(
     `insert into wn_clean_ips (ip, cdn, proto, latency_ms, code, ok_at)
      values ($1, $2, $3, $4, $5, now())
@@ -435,6 +441,7 @@ async function httpProbe(
  * - tcp: فقط اتصال TCP به IP روی پورت همان پروتکل
  * - http: یک درخواست HTTPS کامل با دامنه‌ی خنثی CDN (time_total)
  * - real: time_starttransfer با همان روش اسکن (probeEndpoint روی xhttp)
+ * نتیجه‌ی هر آی‌پی همان‌جا در جدول ذخیره می‌شود تا آخرین وضعیت (پینگ/زمان) به‌روز بماند.
  */
 export async function pingCleanIps(
   cdn: Cdn,
@@ -463,13 +470,14 @@ export async function pingCleanIps(
     await Promise.all(
       batch.map(async (it, k) => {
         const idx = i + k;
+        let row: CleanPingRow;
         try {
           if (mode === "tcp") {
             const r = await tcpConnect(it.ip, port);
-            rows[idx] = { ip: it.ip, ok: r.ok, ms: r.ms, code: 0, error: r.ok ? undefined : "timeout" };
+            row = { ip: it.ip, ok: r.ok, ms: r.ms, code: 0, error: r.ok ? undefined : "timeout" };
           } else if (mode === "http") {
             const r = await httpProbe(it.ip, port, neutral.host, neutral.sni, neutral.path);
-            rows[idx] = { ip: it.ip, ok: r.ok, ms: r.ms, code: r.code, error: r.ok ? undefined : "ناموفق" };
+            row = { ip: it.ip, ok: r.ok, ms: r.ms, code: r.code, error: r.ok ? undefined : "ناموفق" };
           } else {
             const dd: DomainSet = {
               enabled: true,
@@ -479,11 +487,20 @@ export async function pingCleanIps(
               sni: neutral.sni,
             };
             const r = await probeEndpoint(dd, "xhttp", port, neutral.path);
-            rows[idx] = { ip: it.ip, ok: r.ok, ms: r.ms, code: r.code, error: r.ok ? undefined : "ناموفق" };
+            row = { ip: it.ip, ok: r.ok, ms: r.ms, code: r.code, error: r.ok ? undefined : "ناموفق" };
           }
         } catch {
-          rows[idx] = { ip: it.ip, ok: false, ms: null, code: 0, error: "خطا" };
+          row = { ip: it.ip, ok: false, ms: null, code: 0, error: "خطا" };
         }
+        rows[idx] = row;
+        // به‌روزرسانی آخرین وضعیت ذخیره‌شده (پینگ موفق یا ناموفق) در جدول
+        await upsertCleanIp(
+          it.ip,
+          cdn,
+          proto,
+          row.ok ? row.ms : null,
+          row.code || it.code || 0,
+        ).catch(() => {});
       }),
     );
   }
