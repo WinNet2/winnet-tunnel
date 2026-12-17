@@ -1,0 +1,61 @@
+/** ثابت‌ها و تایپ‌های مشترک Routing/Outbounds/تست پینگ. بدون وابستگی به DB تا در کلاینت هم import شود. */
+export const BRIDGE_SOCKS_TAG = "bridge-socks";
+export const BRIDGE_SOCKS_PORT = 10800;
+export const DIRECT_VALUE = "direct";
+/** اوتباند مستقیم همین سرور */
+export const DEFAULT_OUT_TAG = "exit";
+/** مقدار مقصد برای «خروجی فعال مانیتور» */
+export const ACTIVE_VALUE = "exit:active";
+export const ACTIVE_OUT_TAG = "exit-active";
+
+export const exitValue = (id: string) => `exit:${id}`;
+export const exitOutTag = (id: string) => `exit-${id}`;
+
+export const PING_MODES = ["tcp", "http", "real"] as const;
+export type PingMode = (typeof PING_MODES)[number];
+export const PING_LABEL: Record<PingMode, string> = {
+  tcp: "TCP",
+  http: "HTTP",
+  real: "Real delay",
+};
+
+/** استراتژی‌های بالانسر؛ مقدارها همان نام‌های Xray هستند. */
+export const STRATEGIES = ["random", "roundRobin", "leastPing", "leastLoad"] as const;
+export type Strategy = (typeof STRATEGIES)[number];
+export const STRATEGY_LABEL: Record<Strategy, string> = {
+  random: "Random",
+  roundRobin: "Round robin",
+  leastPing: "Least ping",
+  leastLoad: "Least load",
+};
+
+export interface RoutingRule {
+  id: string;
+  name: string;
+  /** تگ‌های اینباند: تگ‌های ریورس بریج یا BRIDGE_SOCKS_TAG */
+  inbound: string[];
+  /** "direct" | "exit:active" | "exit:<id>" | "exit:bal-<balancerId>" */
+  outbound: string;
+}
+
+export interface ExitOutbound {
+  id: string;
+  socksPort: number;
+  /** اگر false باشد، در routing به آن ارجاع داده نمی‌شود (فقط outbound در کانفیگ می‌ماند برای observatory) */
+  enabled: boolean;
+}
+
+export interface BridgeExtras {
+  exits: ExitOutbound[];
+  routing: RoutingRule[];
+  /** پورت SOCKS خروجی فعال مانیتور؛ null یعنی هیچ خروجی سالمی انتخاب نشده */
+  activeSocksPort: number | null;
+}
+
+/** مقدار اوتباند را به تگ واقعی Xray تبدیل می‌کند. */
+export function outTagOf(value: string): string | null {
+  if (value === DIRECT_VALUE) return DEFAULT_OUT_TAG;
+  if (value === ACTIVE_VALUE) return ACTIVE_OUT_TAG;
+  if (value.startsWith("exit:")) return exitOutTag(value.slice(5));
+  return null;
+}
