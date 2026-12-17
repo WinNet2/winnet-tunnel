@@ -6,19 +6,38 @@ import {
   deleteCleanIpAction,
   getCleanIpsAction,
   getScanProgressAction,
+  pingCleanIpsAction,
   startScanAction,
   type ScanProgressView,
 } from "@/app/clean-ips-actions";
 import { Empty, Icon, PageHeader, Spinner, useUI } from "@/components/ui";
 import { CDNS, CDN_LABEL, PROTOS, PROTO_LABEL, type Cdn, type Proto } from "@/lib/types";
+import type { PingMode } from "@/lib/routing";
 
 const COUNT_OPTS = [20, 50, 100, 200];
+
+const PING_OPTIONS: { mode: PingMode; label: string }[] = [
+  { mode: "tcp", label: "TCP" },
+  { mode: "http", label: "HTTP" },
+  { mode: "real", label: "Real" },
+];
+
+/** همان گرید کارت‌های تست پینگ صفحه‌ی Outbounds (نام / پینگ / ستون سوم / وضعیت) */
+const PING_CARD_GRID = "grid grid-cols-[minmax(0,1fr)_4.5rem_8.5rem_5.5rem] items-center gap-2";
 
 interface Item {
   ip: string;
   latencyMs: number | null;
   code: number | null;
   okAt: number;
+}
+
+interface PingRow {
+  ip: string;
+  ok: boolean;
+  ms: number | null;
+  code: number;
+  error?: string;
 }
 
 export default function CleanIpsView() {
@@ -33,6 +52,9 @@ export default function CleanIpsView() {
   const [count, setCount] = useState<number>(50);
   const [jobId, setJobId] = useState<string | null>(null);
   const [progress, setProgress] = useState<ScanProgressView | null>(null);
+  const [pingMode, setPingMode] = useState<PingMode>("real");
+  const [pingRows, setPingRows] = useState<PingRow[] | null>(null);
+  const [pingBusy, setPingBusy] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const busy = !!progress?.running;
 
@@ -57,6 +79,10 @@ export default function CleanIpsView() {
   useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cdn, proto]);
+
+  useEffect(() => {
+    setPingRows(null);
   }, [cdn, proto]);
 
   useEffect(() => {
@@ -99,6 +125,19 @@ export default function CleanIpsView() {
     }
     setProgress(null);
     setJobId(r.jobId);
+  }
+
+  async function ping() {
+    setPingBusy(true);
+    try {
+      const r = await pingCleanIpsAction(cdn, proto, pingMode);
+      if (r.ok && r.data) setPingRows(r.data);
+      else toast("error", r.error ?? "تست ناموفق بود.");
+    } catch {
+      toast("error", "ارتباط با سرور برقرار نشد.");
+    } finally {
+      setPingBusy(false);
+    }
   }
 
   async function removeItem(ip: string) {
@@ -155,6 +194,9 @@ export default function CleanIpsView() {
   }
 
   const percent = progress ? Math.min(100, Math.round((progress.tested / Math.max(1, progress.count)) * 100)) : 0;
+  const sortedPing = pingRows
+    ? [...pingRows].sort((a, b) => (a.ms ?? Number.POSITIVE_INFINITY) - (b.ms ?? Number.POSITIVE_INFINITY))
+    : null;
 
   return (
     <div>
@@ -324,6 +366,76 @@ export default function CleanIpsView() {
                 </tbody>
               </table>
             </div>
+          )}
+        </section>
+
+        <section className="glass p-4 sm:p-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="text-sm font-bold">تست پینگ آی‌پی‌های تمیز</div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-lg border border-white/10 bg-white/[0.02] p-0.5 text-xs">
+                {PING_OPTIONS.map((o) => (
+                  <button
+                    key={o.mode}
+                    type="button"
+                    onClick={() => setPingMode(o.mode)}
+                    className={`rounded-md px-2.5 py-1 transition ${pingMode === o.mode ? "bg-gradient-to-l from-cyan-400/25 to-indigo-400/25 font-bold text-white" : "text-slate-400 hover:text-slate-200"}`}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                className="btn btn-primary btn-sm"
+                disabled={pingBusy || busy || items.length === 0}
+                onClick={ping}
+              >
+                {pingBusy ? <Spinner size={12} /> : <Icon name="bolt" size={13} />} شروع تست
+              </button>
+            </div>
+          </div>
+
+          {sortedPing === null ? (
+            <p className="text-xs text-slate-500">یک حالت را انتخاب و تست را شروع کنید.</p>
+          ) : sortedPing.length === 0 ? (
+            <p className="text-xs text-slate-500">آی‌پی تمیزی برای تست وجود ندارد.</p>
+          ) : (
+            <>
+              <p className="mb-2 text-[0.65rem] text-slate-500">نتایج بر اساس کمترین پینگ مرتب شده‌اند</p>
+              <div className="grid gap-1.5 sm:grid-cols-2">
+                {sortedPing.map((r) => (
+                  <div
+                    key={r.ip}
+                    className={`${PING_CARD_GRID} rounded-lg border border-white/[0.07] bg-white/[0.02] px-3 py-2`}
+                  >
+                    <span className="min-w-0 truncate text-xs font-semibold" dir="ltr">
+                      {r.ip}
+                    </span>
+
+                    <span className="text-center text-[0.7rem] tabular-nums" dir="ltr">
+                      {r.ms !== null ? `${r.ms} ms` : "—"}
+                    </span>
+
+                    <span className="min-w-0 truncate text-center text-[0.7rem] tabular-nums" dir="ltr">
+                      {r.code || "—"}
+                    </span>
+
+                    <span className="flex justify-end">
+                      {r.ok ? (
+                        <span className="badge badge-ok text-[0.65rem]">موفق</span>
+                      ) : (
+                        <span
+                          className="badge badge-bad max-w-full truncate text-[0.65rem]"
+                          title={r.error ?? "ناموفق"}
+                        >
+                          {r.error ?? "ناموفق"}
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </>
           )}
         </section>
       </div>
