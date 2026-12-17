@@ -22,8 +22,8 @@ const PING_OPTIONS: { mode: PingMode; label: string }[] = [
   { mode: "real", label: "Real" },
 ];
 
-/** همان گرید کارت‌های تست پینگ صفحه‌ی Outbounds (نام / پینگ / ستون سوم / وضعیت) */
-const PING_CARD_GRID = "grid grid-cols-[minmax(0,1fr)_4.5rem_8.5rem_5.5rem] items-center gap-2";
+/** گرید کارت‌های تست پینگ: IP سمت راست ثابت، پینگ وسط ثابت، وضعیت سمت چپ */
+const PING_CARD_GRID = "grid grid-cols-[minmax(0,1fr)_5rem_minmax(0,1fr)] items-center gap-2";
 
 interface Item {
   ip: string;
@@ -131,8 +131,10 @@ export default function CleanIpsView() {
     setPingBusy(true);
     try {
       const r = await pingCleanIpsAction(cdn, proto, pingMode);
-      if (r.ok && r.data) setPingRows(r.data);
-      else toast("error", r.error ?? "تست ناموفق بود.");
+      if (r.ok && r.data) {
+        setPingRows(r.data);
+        await load(true);
+      } else toast("error", r.error ?? "تست ناموفق بود.");
     } catch {
       toast("error", "ارتباط با سرور برقرار نشد.");
     } finally {
@@ -408,16 +410,12 @@ export default function CleanIpsView() {
                     key={r.ip}
                     className={`${PING_CARD_GRID} rounded-lg border border-white/[0.07] bg-white/[0.02] px-3 py-2`}
                   >
-                    <span className="min-w-0 truncate text-xs font-semibold" dir="ltr">
+                    <span className="min-w-0 truncate text-end text-xs font-semibold" dir="ltr">
                       {r.ip}
                     </span>
 
                     <span className="text-center text-[0.7rem] tabular-nums" dir="ltr">
                       {r.ms !== null ? `${r.ms} ms` : "—"}
-                    </span>
-
-                    <span className="min-w-0 truncate text-center text-[0.7rem] tabular-nums" dir="ltr">
-                      {r.code || "—"}
                     </span>
 
                     <span className="flex justify-end">
