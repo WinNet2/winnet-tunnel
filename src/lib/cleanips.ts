@@ -287,3 +287,82 @@ export function getScan(jobId: string): ScanJob | null {
 export function isScanRunning(): boolean {
   return RUN.running;
 }
+
+// ───── بررسی مجدد (re-probe) آی‌پی‌های فعلی ─────
+
+export interface ReprobeResult {
+  ok: boolean;
+  error?: string;
+  probed: number;
+  alive: number;
+  removed: number;
+}
+
+const REPROBING = new Set<string>();
+const REPROBE_CONCURRENCY = 12;
+const REPROBE_MAX = 200;
+
+/**
+ * آی‌پی‌های فعلی همین بریج را دوباره probe می‌کند:
+ * سالم‌ها با پینگ جدید آپدیت، مرده‌ها از لیست حذف می‌شوند.
+ */
+export async function reprobeCleanIps(bridgeId: string): Promise<ReprobeResult> {
+  const empty = { probed: 0, alive: 0, removed: 0 };
+  const bridge = await getBridge(bridgeId);
+  if (!bridge) return { ok: false, error: "بریج پیدا نشد.", ...empty };
+  if (RUN.running) return { ok: false, error: "یک اسکن در حال اجراست؛ کمی بعد دوباره تلاش کنید.", ...empty };
+  if (REPROBING.has(bridgeId)) return { ok: false, error: "بررسی مجدد همین بریج در حال اجراست.", ...empty };
+
+  REPROBING.add(bridgeId);
+  let probed = 0;
+  let alive = 0;
+  let removed = 0;
+  try {
+    const jobs: { cdn: Cdn; proto: Proto; ip: string }[] = [];
+    for (const cdn of CDNS) {
+      const prov = bridge.cdn.providers[cdn];
+      if (!prov || !prov.enabled) continue;
+      if (!prov.address && !prov.domain) continue;
+      for (const proto of PROTOS) {
+        const ps = bridge.cdn.protocols[proto];
+        if (!ps || !ps.enabled || !ps.port || !ps.path) continue;
+        const list = await listCleanIps(cdn, proto);
+        for (const it of list) jobs.push({ cdn, proto, ip: it.ip });
+      }
+    }
+    if (!jobs.length) return { ok: true, probed: 0, alive: 0, removed: 0 };
+
+    const slice = jobs.slice(0, REPROBE_MAX);
+    for (let i = 0; i < slice.length; i += REPROBE_CONCURRENCY) {
+      const batch = slice.slice(i, i + REPROBE_CONCURRENCY);
+      await Promise.all(
+        batch.map(async (j) => {
+          const prov = bridge.cdn.providers[j.cdn];
+          const ps = bridge.cdn.protocols[j.proto];
+          try {
+            const dd: DomainSet = {
+              ...prov,
+              address: j.ip,
+              host: prov.host || prov.domain,
+              sni: prov.sni || prov.domain,
+            };
+            const r = await probeEndpoint(dd, j.proto, ps.port, ps.path);
+            probed++;
+            if (r.ok && r.ms !== null) {
+              alive++;
+              await upsertCleanIp(j.ip, j.cdn, j.proto, r.ms, r.code).catch(() => {});
+            } else {
+              removed++;
+              await deleteCleanIp(j.ip, j.cdn, j.proto).catch(() => {});
+            }
+          } catch {
+            probed++;
+          }
+        }),
+      );
+    }
+    return { ok: true, probed, alive, removed };
+  } finally {
+    REPROBING.delete(bridgeId);
+  }
+}
