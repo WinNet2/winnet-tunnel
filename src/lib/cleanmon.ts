@@ -24,15 +24,18 @@ export type CleanAutoMap = Partial<Record<Cdn, Partial<Record<Proto, boolean>>>>
 interface BridgeCleanRt {
   states: Map<string, CleanIpHealth>;
   lastTick: number;
+  lastSwitches: Map<string, number>;
 }
 
 const g = globalThis as typeof globalThis & {
   __winnetCleanRt?: Map<string, BridgeCleanRt>;
   __winnetCleanMonTimer?: ReturnType<typeof setInterval>;
   __winnetCleanMonRun?: boolean;
+  __winnetCleanLastPending?: Map<string, Promise<void>>;
 };
 
 const RT: Map<string, BridgeCleanRt> = (g.__winnetCleanRt ??= new Map());
+const LAST_PENDING: Map<string, Promise<void>> = (g.__winnetCleanLastPending ??= new Map());
 
 const TICK_MS = 30_000;
 const HIGH_MS = 1200;
@@ -42,6 +45,32 @@ const MIN_SWITCH_MS = 60_000;
 const MAX_CANDIDATES = 5;
 
 const AUTO_KEY = (bid: string) => `cipauto:${bid}`;
+const LAST_KEY = (bid: string) => `ciplast:${bid}`;
+
+// ───── زمان آخرین سوئیچ خودکار (ذخیره‌شده در دیتابیس) ─────
+
+async function readLastSwitches(bid: string): Promise<Record<string, number>> {
+  const raw = await getSetting<unknown>(LAST_KEY(bid), {});
+  if (!raw || typeof raw !== "object") return {};
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === "number" && Number.isFinite(v) && v > 0) out[k] = v;
+  }
+  return out;
+}
+
+function saveLastSwitch(bid: string, key: string, at: number): Promise<void> {
+  const prev = LAST_PENDING.get(bid) ?? Promise.resolve();
+  const next = prev
+    .then(async () => {
+      const cur = await readLastSwitches(bid);
+      cur[key] = at;
+      await setSetting(LAST_KEY(bid), cur);
+    })
+    .catch(() => undefined);
+  LAST_PENDING.set(bid, next);
+  return next;
+}
 
 // ───── تنظیم سوئیچ خودکار ─────
 
@@ -76,6 +105,7 @@ export async function setCleanAuto(bid: string, cdn: Cdn, proto: Proto, on: bool
 
 export async function deleteCleanAuto(bid: string): Promise<void> {
   await deleteSetting(AUTO_KEY(bid));
+  await deleteSetting(LAST_KEY(bid)).catch(() => {});
   RT.delete(bid);
 }
 
@@ -88,19 +118,26 @@ export function dropCleanRt(bid: string) {
 export function cleanStatesOf(bid: string): CleanIpHealth[] {
   const rt = RT.get(bid);
   if (!rt) return [];
-  return [...rt.states.values()];
+  return [...rt.states.values()].map((s) => {
+    if (s.lastSwitchAt) return s;
+    const t = rt.lastSwitches.get(`${s.cdn}:${s.proto}`);
+    return t ? { ...s, lastSwitchAt: t } : s;
+  });
 }
 
 export function allCleanStates(): (CleanIpHealth & { bridgeId: string })[] {
   return [...RT.entries()].flatMap(([bid, rt]) =>
-    [...rt.states.values()].map((s) => ({ ...s, bridgeId: bid })),
+    [...rt.states.values()].map((s) => {
+      const t = s.lastSwitchAt || rt.lastSwitches.get(`${s.cdn}:${s.proto}`) || 0;
+      return { ...s, lastSwitchAt: t, bridgeId: bid };
+    }),
   );
 }
 
 function rtOf(bid: string): BridgeCleanRt {
   let r = RT.get(bid);
   if (!r) {
-    r = { states: new Map(), lastTick: 0 };
+    r = { states: new Map(), lastTick: 0, lastSwitches: new Map() };
     RT.set(bid, r);
   }
   return r;
@@ -129,6 +166,11 @@ export async function cleanTick(): Promise<void> {
 async function tickBridge(b: BridgeRow, auto: CleanAutoMap): Promise<void> {
   const map = await getCleanIpMap(b.id);
   const rt = rtOf(b.id);
+  const persisted = await readLastSwitches(b.id);
+  for (const [k, v] of Object.entries(persisted)) {
+    const cur = rt.lastSwitches.get(k) ?? 0;
+    if (v > cur) rt.lastSwitches.set(k, v);
+  }
   const tasks: Promise<void>[] = [];
   const keys = new Set<string>();
 
@@ -136,9 +178,10 @@ async function tickBridge(b: BridgeRow, auto: CleanAutoMap): Promise<void> {
     for (const p of PROTOS) {
       const ip = map[c]?.[p];
       if (!ip) continue;
-      keys.add(`${c}:${p}`);
+      const key = `${c}:${p}`;
+      keys.add(key);
       const autoOn = !!auto[c]?.[p];
-      tasks.push(checkOne(b, c, p, ip, autoOn));
+      tasks.push(checkOne(b, c, p, ip, autoOn, rt.lastSwitches.get(key) ?? 0));
     }
   }
   for (const k of [...rt.states.keys()]) {
@@ -154,6 +197,7 @@ async function checkOne(
   proto: Proto,
   ip: string,
   autoOn: boolean,
+  persistedLastSwitch: number,
 ): Promise<void> {
   const key = `${cdn}:${proto}`;
   const rt = rtOf(b.id);
@@ -163,6 +207,7 @@ async function checkOne(
     fails: 0, highs: 0,
     checkedAt: 0, lastSwitchAt: 0, note: "",
   };
+  if (!st.lastSwitchAt && persistedLastSwitch) st.lastSwitchAt = persistedLastSwitch;
   if (st.ip !== ip) {
     st.ip = ip;
     st.fails = 0;
@@ -285,6 +330,10 @@ async function autoSwitch(
       st.code = r.code;
       st.lastSwitchAt = Date.now();
       st.note = `سوئیچ خودکار به ${cand.ip} (${r.ms} ms)`;
+
+      const key = `${cdn}:${proto}`;
+      rtOf(b.id).lastSwitches.set(key, st.lastSwitchAt);
+      await saveLastSwitch(b.id, key, st.lastSwitchAt).catch(() => {});
 
       await addEvent(
         "info",
