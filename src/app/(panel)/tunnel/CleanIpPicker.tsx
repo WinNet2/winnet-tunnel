@@ -144,6 +144,7 @@ export default function CleanIpPicker({ b, onData }: { b: BridgeMonView; onData?
                   const autoOn = !!auto?.[c]?.[p];
                   const h = healthOf(c, p);
                   const key = c + p;
+                  const switchTime = h?.lastSwitchAt ? new Date(h.lastSwitchAt).toLocaleTimeString("fa-IR") : "—";
                   return (
                     <div key={p} className="space-y-1.5">
                       <div className="flex items-center gap-2">
@@ -164,8 +165,15 @@ export default function CleanIpPicker({ b, onData }: { b: BridgeMonView; onData?
                         </select>
                         {(busy === key || busy === "a" + key) && <Spinner size={14} />}
                       </div>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
+                      <div className="grid grid-cols-[minmax(0,1fr)_5.5rem_minmax(0,1fr)] items-center gap-2">
+                        <span
+                          className="min-w-0 truncate text-start text-[0.65rem] text-slate-500"
+                          title={autoOn ? `آخرین سوئیچ خودکار: ${switchTime}` : undefined}
+                        >
+                          {autoOn ? <>آخرین سوئیچ خودکار: {switchTime}</> : null}
+                        </span>
+
+                        <span className="flex justify-center">
                           {autoOn && h ? (
                             <span
                               className={`badge text-[0.65rem] ${
@@ -188,14 +196,9 @@ export default function CleanIpPicker({ b, onData }: { b: BridgeMonView; onData?
                               )}
                             </span>
                           ) : null}
-                          {autoOn ? (
-                            <span className="text-[0.65rem] text-slate-500">
-                              آخرین سوئیچ خودکار:{" "}
-                              {h?.lastSwitchAt ? new Date(h.lastSwitchAt).toLocaleTimeString("fa-IR") : "—"}
-                            </span>
-                          ) : null}
-                        </div>
-                        <div className="flex items-center gap-1.5">
+                        </span>
+
+                        <div className="flex items-center justify-end gap-1.5">
                           <span className="text-[0.7rem] text-slate-400">سوئیچ خودکار</span>
                           <Switch
                             checked={autoOn}
