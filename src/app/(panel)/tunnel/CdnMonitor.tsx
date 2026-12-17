@@ -53,8 +53,6 @@ function CdnItem({
   auto,
   ctl,
   busy,
-  cleanIps,
-  showCleanIps,
   onToggle,
   onSave,
   onPick,
@@ -65,9 +63,6 @@ function CdnItem({
   auto: boolean;
   ctl: boolean;
   busy: boolean;
-  cleanIps?: Partial<Record<Proto, string>>;
-  /** فقط روی پورتال نمایش داده می‌شود؛ روی بریج در بخش انتخاب آی‌پی تمیز دیده می‌شود. */
-  showCleanIps: boolean;
   onToggle: (v: boolean) => void;
   onSave: (d: Draft) => void;
   onPick?: () => void;
@@ -110,15 +105,6 @@ function CdnItem({
       <div className="ltr mt-1.5 truncate text-xs text-slate-500" dir="ltr">
         {x.sni || x.domain || "—"} → {x.address || x.domain || "—"}
       </div>
-      {showCleanIps && cleanIps && Object.keys(cleanIps).length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {PROTOS.filter((p) => cleanIps[p]).map((p) => (
-            <span key={p} className="badge badge-ok text-[0.7rem] ltr" dir="ltr">
-              {PROTO_SHORT[p]}: {cleanIps[p]}
-            </span>
-          ))}
-        </div>
-      )}
       {measured && (
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums">
           <span>تأخیر: <b>{state?.latencyMs ? `${state.latencyMs} ms` : "—"}</b></span>
@@ -233,6 +219,27 @@ export default function CdnMonitor({
   };
   const label = (c: Cdn) => b.cdn.providers.find((x) => x.cdn === c)?.label ?? c;
 
+  /** آی‌پی تمیز انتخاب‌شده‌ی یک پروتکل (اول از CDN فعال، در غیر این صورت اولین CDN دارای مقدار). */
+  const cleanIpOf = (pr: Proto): string => {
+    if (readOnly || !b.cleanIps) return "";
+    const activeCdns = b.cdn.providers
+      .map((x) => x.cdn)
+      .filter((c) => {
+        const p = b.cdn.providers.find((x) => x.cdn === c);
+        const s = b.cdn.states.find((x) => x.cdn === c);
+        return !!p && p.enabled && p.ready && !cdnOff.includes(c) && !s?.down;
+      });
+    for (const c of activeCdns) {
+      const ip = b.cleanIps[c]?.[pr];
+      if (ip) return ip;
+    }
+    for (const c of Object.keys(b.cleanIps) as Cdn[]) {
+      const ip = b.cleanIps[c]?.[pr];
+      if (ip) return ip;
+    }
+    return "";
+  };
+
   const cdnCard = (
     <div className="glass-flat h-full p-4 sm:p-5">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -258,8 +265,6 @@ export default function CdnMonitor({
               auto={b.cdn.autoSwitch}
               ctl={editCdn}
               busy={!!busy}
-              cleanIps={b.cleanIps?.[x.cdn]}
-              showCleanIps={!readOnly}
               onToggle={(v) =>
                 run(
                   "ctog" + x.cdn,
@@ -364,6 +369,7 @@ export default function CdnMonitor({
                 const on = !!b.proto.flags[pr];
                 const s = b.proto.states.find((x) => x.proto === pr);
                 const isCur = on && pr === current;
+                const cleanIp = cleanIpOf(pr);
                 const status = !on
                   ? "خاموش"
                   : s?.blocked
@@ -391,13 +397,24 @@ export default function CdnMonitor({
                     </div>
                     <div className="mt-2 text-[0.7rem] text-slate-500">{PROTO_LABEL[pr]}</div>
                     {on && (
-                      <div className="mt-2 flex gap-4 text-xs tabular-nums">
-                        <span>تأخیر: <b>{s?.latencyMs ? `${s.latencyMs} ms` : "—"}</b></span>
-                        <span>HTTP: <b>{s?.code || "—"}</b></span>
+                      <div className="mt-2 flex items-center justify-between gap-2 text-xs tabular-nums">
+                        <div className="flex gap-4">
+                          <span>تأخیر: <b>{s?.latencyMs ? `${s.latencyMs} ms` : "—"}</b></span>
+                          <span>HTTP: <b>{s?.code || "—"}</b></span>
+                        </div>
+                        {ctl && !isCur && s?.ok && (
+                          <button
+                            className="btn btn-ghost btn-sm shrink-0"
+                            disabled={!!busy}
+                            onClick={() => run("sw" + pr, () => setBridgeProtoActiveAction(b.id, pr), `به ${PROTO_SHORT[pr]} سوئیچ شد`)}
+                          >
+                            انتخاب این پروتکل
+                          </button>
+                        )}
                       </div>
                     )}
                     {ctl && (
-                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
+                      <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
                         <div className="flex items-center gap-2">
                           <span className="text-xs text-slate-400">{on ? "روشن" : "خاموش"}</span>
                           <Switch
@@ -412,15 +429,13 @@ export default function CdnMonitor({
                             }
                           />
                         </div>
-                        {on && !isCur && s?.ok && (
-                          <button
-                            className="btn btn-ghost btn-sm"
-                            disabled={!!busy}
-                            onClick={() => run("sw" + pr, () => setBridgeProtoActiveAction(b.id, pr), `به ${PROTO_SHORT[pr]} سوئیچ شد`)}
-                          >
-                            انتخاب این پروتکل
-                          </button>
-                        )}
+                        <span className="flex min-w-[5.5rem] shrink-0 justify-start">
+                          {!readOnly && cleanIp ? (
+                            <span className="badge badge-ok ltr text-[0.7rem]" dir="ltr" title="آی‌پی تمیز انتخاب‌شده برای این پروتکل">
+                              {cleanIp}
+                            </span>
+                          ) : null}
+                        </span>
                       </div>
                     )}
                   </div>
