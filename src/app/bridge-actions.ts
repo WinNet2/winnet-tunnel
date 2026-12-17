@@ -407,3 +407,26 @@ export async function setBridgeCleanAutoAction(
     data: await build(),
   };
 }
+
+/** روی بریج: probe مجدد آی‌پی‌های فعلی لیست (دکمه‌ی «به‌روروزرسانی لیست»). */
+export async function reprobeBridgeCleanIpsAction(id: string): Promise<Res<BridgesData>> {
+  await assertAdmin();
+  const cfg = await getConfig();
+  if (cfg.role !== "kharej") return fail("این کار فقط روی سرور خارج (بریج) انجام می‌شود.");
+  if (!(await getBridge(id))) return fail("بریج پیدا نشد.");
+  const r = await reprobeCleanIps(id);
+  if (!r.ok) return fail(r.error ?? "بررسی مجدد ناموفق بود.");
+  await addEvent(
+    "info",
+    "cleanip",
+    `بررسی مجدد آی‌پی‌های تمیز بریج انجام شد: ${r.alive} سالم از ${r.probed} تست`,
+  );
+  void pushReports();
+  return {
+    ok: true,
+    note: r.probed
+      ? `بررسی مجدد انجام شد: ${r.alive} سالم، ${r.removed} حذف از ${r.probed} آی‌پی.`
+      : "آی‌پی تمیزی برای بررسی وجود ندارد.",
+    data: await build(),
+  };
+}
