@@ -408,7 +408,7 @@ export async function setBridgeCleanAutoAction(
   };
 }
 
-/** روی بریج: probe مجدد آی‌پی‌های فعلی لیست (دکمه‌ی «به‌روروزرسانی لیست»). */
+/** روی بریج: probe مجدد آی‌پی‌های فعلی لیست (دکمه‌ی «به‌روزرسانی لیست»). */
 export async function reprobeBridgeCleanIpsAction(id: string): Promise<Res<BridgesData>> {
   await assertAdmin();
   const cfg = await getConfig();
