@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   getBridgeCleanIpAction,
+  reprobeBridgeCleanIpsAction,
   saveBridgeCleanIpAction,
   setBridgeCleanAutoAction,
   type BridgeMonView,
@@ -94,6 +95,20 @@ export default function CleanIpPicker({ b, onData }: { b: BridgeMonView; onData?
     }
   }
 
+  async function reprobe() {
+    setBusy("reprobe");
+    try {
+      const r = await reprobeBridgeCleanIpsAction(b.id);
+      notify({ ok: r.ok, error: r.error, msgs: r.msgs }, r.note ?? "لیست به‌روزرسانی شد");
+      if (r.data) onData?.(r.data);
+      await load();
+    } catch {
+      toast("error", "ارتباط با سرور برقرار نشد.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
   const cdns = CDNS.filter((c) => b.cdn.providers.find((x) => x.cdn === c)?.enabled);
   const protos = PROTOS.filter((p) => b.proto.flags[p]);
   const healthOf = (cdn: Cdn, proto: Proto) => health.find((h) => h.cdn === cdn && h.proto === proto);
@@ -102,10 +117,10 @@ export default function CleanIpPicker({ b, onData }: { b: BridgeMonView; onData?
     <div className="glass-flat p-4 sm:p-5">
       <div className="mb-1 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 font-bold">
-          <Icon name="shield" size={17} className="text-cyan-300" /> آی‌پی تمیز (سمت بریج)
+          <Icon name="shield" size={17} className="text-cyan-300" /> مانیتور ای پی تمیز
         </div>
-        <button className="btn btn-sm" disabled={!!busy} onClick={() => void load()}>
-          <Icon name="refresh" size={14} /> به‌روزرسانی لیست
+        <button className="btn btn-sm" disabled={!!busy} onClick={() => void reprobe()}>
+          {busy === "reprobe" ? <Spinner size={14} /> : <Icon name="refresh" size={14} />} به‌روزرسانی لیست
         </button>
       </div>
       <p className="mb-4 text-xs leading-6 text-slate-500">
@@ -143,13 +158,43 @@ export default function CleanIpPicker({ b, onData }: { b: BridgeMonView; onData?
                           {cur && !hasCur && <option value={cur}>{cur} (خارج از لیست)</option>}
                           {opts.map((x) => (
                             <option key={x.ip} value={x.ip}>
-                              {x.ip} — {x.latencyMs != null ? `${x.latencyMs} ms` : "—"}
+                              {x.ip}
                             </option>
                           ))}
                         </select>
                         {(busy === key || busy === "a" + key) && <Spinner size={14} />}
                       </div>
-                      <div className="flex flex-wrap items-center gap-2 sm:pl-[6.5rem]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {autoOn && h ? (
+                            <span
+                              className={`badge text-[0.65rem] ${
+                                h.ok === false
+                                  ? "badge-bad"
+                                  : h.latencyMs != null && h.latencyMs > 800
+                                    ? "badge-warn"
+                                    : h.ok
+                                      ? "badge-ok"
+                                      : "badge-mute"
+                              }`}
+                            >
+                              <span className="dot" />
+                              {h.ok === false ? (
+                                <span>{h.note || "قطع"}</span>
+                              ) : h.ok === true ? (
+                                <span dir="ltr">{h.latencyMs ?? 0} ms</span>
+                              ) : (
+                                <span>در انتظار</span>
+                              )}
+                            </span>
+                          ) : null}
+                          {autoOn ? (
+                            <span className="text-[0.65rem] text-slate-500">
+                              آخرین سوئیچ خودکار:{" "}
+                              {h?.lastSwitchAt ? new Date(h.lastSwitchAt).toLocaleTimeString("fa-IR") : "—"}
+                            </span>
+                          ) : null}
+                        </div>
                         <div className="flex items-center gap-1.5">
                           <span className="text-[0.7rem] text-slate-400">سوئیچ خودکار</span>
                           <Switch
@@ -159,33 +204,6 @@ export default function CleanIpPicker({ b, onData }: { b: BridgeMonView; onData?
                             onChange={(v) => void toggleAuto(c, p, v)}
                           />
                         </div>
-                        {autoOn && h && (
-                          <span
-                            className={`badge text-[0.65rem] ${
-                              h.ok === false
-                                ? "badge-bad"
-                                : h.latencyMs != null && h.latencyMs > 800
-                                  ? "badge-warn"
-                                  : h.ok
-                                    ? "badge-ok"
-                                    : "badge-mute"
-                            }`}
-                          >
-                            <span className="dot" />
-                            {h.ok === false ? (
-                              <span>{h.note || "قطع"}</span>
-                            ) : h.ok === true ? (
-                              <span dir="ltr">{h.latencyMs ?? 0} ms</span>
-                            ) : (
-                              <span>در انتظار</span>
-                            )}
-                          </span>
-                        )}
-                        {autoOn && h?.lastSwitchAt ? (
-                          <span className="text-[0.65rem] text-slate-500">
-                            آخرین سوئیچ: {new Date(h.lastSwitchAt).toLocaleTimeString("fa-IR")}
-                          </span>
-                        ) : null}
                       </div>
                     </div>
                   );
