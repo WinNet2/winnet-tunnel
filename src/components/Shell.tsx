@@ -11,7 +11,7 @@ const ALL = [
   { href: "/tunnel", label: "تنظیمات تانل", icon: "tunnel", roles: ["iran"] },
   { href: "/nodes", label: "لوکیشن‌ها", icon: "nodes", roles: ["iran"] },
   { href: "/tunnel", label: "اتصال بریج", icon: "link", roles: ["kharej"] },
-  { href: "/clean-ips", label: "آی‌پی تمیز", icon: "shield", roles: ["kharej"] },
+  { href: "/clean-ips", label: "اسکنر آی‌پی", icon: "shield", roles: ["kharej"] },
   { href: "/exits", label: "سایفون و Tor", icon: "globe", roles: ["kharej"] },
   { href: "/outbounds", label: "Outbounds", icon: "link", roles: ["kharej"] },
   { href: "/routing", label: "Routing", icon: "forward", roles: ["kharej"] },
