@@ -8,10 +8,13 @@ import {
   deleteCleanIp,
   getScan,
   listCleanIps,
+  pingCleanIps,
   startScan,
   type CleanIp,
+  type CleanPingRow,
   type ScanJob,
 } from "@/lib/cleanips";
+import { PING_MODES, type PingMode } from "@/lib/routing";
 
 export interface CleanIpsData {
   role: "iran" | "kharej";
@@ -97,4 +100,20 @@ export async function clearCleanIpsAction(cdn: Cdn, proto: Proto): Promise<{ ok:
   if (!CDNS.includes(cdn) || !PROTOS.includes(proto)) return { ok: false };
   await clearCleanIps(cdn, proto);
   return { ok: true };
+}
+
+export async function pingCleanIpsAction(
+  cdn: Cdn,
+  proto: Proto,
+  mode: PingMode,
+): Promise<{ ok: boolean; data?: CleanPingRow[]; error?: string }> {
+  await assertAdmin();
+  const cfg = await getConfig();
+  if (cfg.role !== "kharej") return { ok: false, error: "این کار فقط روی سرور خارج (بریج) انجام می‌شود." };
+  if (!CDNS.includes(cdn)) return { ok: false, error: "CDN نامعتبر است." };
+  if (!PROTOS.includes(proto)) return { ok: false, error: "پروتکل نامعتبر است." };
+  if (!(PING_MODES as readonly string[]).includes(mode)) return { ok: false, error: "حالت تست نامعتبر است." };
+  const r = await pingCleanIps(cdn, proto, mode);
+  if (r.error) return { ok: false, error: r.error };
+  return { ok: true, data: r.rows };
 }
