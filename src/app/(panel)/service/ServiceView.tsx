@@ -1,5 +1,6 @@
 "use client";
 import { i18nT } from "@/lib/i18n";
+import { runtimeT } from "@/lib/i18n-runtime";
 import { useCallback, useEffect, useState } from "react";
 import { applyAction, clearLogsAction, logsAction, serviceControlAction } from "@/app/actions";
 import { getMaintenanceAction } from "@/app/maintenance-actions";
@@ -106,8 +107,8 @@ export default function ServiceView() {
       </div>
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="glass-flat inline-flex flex-wrap p-1 text-sm">
-          {tabs.map(([k, l]) => (<button key={k} onClick={() => setTab(k)} className={`rounded-[10px] px-4 py-1.5 transition ${tab === k ? "bg-white/10 font-bold" : "text-slate-400 hover:text-slate-200"}`}>
+        <div className="svc-tabs">
+          {tabs.map(([k, l]) => (<button key={k} onClick={() => setTab(k)} className="svc-tab" data-on={tab === k}>
               {l}
             </button>))}
         </div>
@@ -131,7 +132,7 @@ export default function ServiceView() {
               {evItems.map((e) => (<div key={e.id} className="flex items-start gap-3 px-5 py-3 text-sm">
                   <span className={`dot mt-2 shrink-0 ${e.level === "error" ? "text-rose-400" : e.level === "warn" ? "text-amber-400" : e.level === "ok" ? "text-emerald-400" : "text-cyan-300"}`}/>
                   <span className="badge badge-mute shrink-0">{e.scope}</span>
-                  <span className="flex-1 whitespace-pre-line break-words leading-7 text-slate-300">{e.message}</span>
+                  <span className="flex-1 whitespace-pre-line break-words leading-7 text-slate-300">{runtimeT(e.message)}</span>
                   <span className="shrink-0 pt-0.5 text-xs text-slate-500">{timeAgo(e.at)}</span>
                 </div>))}
             </div>

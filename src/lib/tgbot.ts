@@ -12,7 +12,15 @@ import {
   setPendingTg,
   type PendingKind,
 } from "./alerts";
-import { answerCallback, closeSuggestion, getUpdates, sendSuggestion, type TgUpdate } from "./telegram";
+import {
+  answerCallback,
+  closeSuggestion,
+  deleteSuggestionMessage,
+  getUpdates,
+  sendConfirmationNotice,
+  sendSuggestion,
+  type TgUpdate,
+} from "./telegram";
 import { CDN_LABEL, PROTO_LABEL, type Cdn, type Proto } from "./types";
 import { saveBridgeMon } from "./bridgemon";
 
@@ -33,12 +41,14 @@ const S: Store = (g.__winnetTgBot ??= { started: false, offset: 0 });
 export async function publishSuggestion(p: { kind: PendingKind; target: string; title: string; body: string }) {
   const r = await addPending(p);
   for (const old of r.replaced) {
-    if (old.tg) await closeSuggestion(old.tg, `${old.title}\nبا پیشنهاد جدید جایگزین شد.`).catch(() => {});
+    if (old.tg) await deleteSuggestionMessage(old.tg).catch(() => {});
   }
   const pending = r.pending;
   if (!pending) return;
 
-  await addEvent("info", p.kind, `${p.title}؛ از نوتیفیکیشن‌ها یا تلگرام تأیید یا رد کنید.`);
+  // The Telegram suggestion itself (with buttons) is the notification there;
+  // do not send a second text message for the same suggestion.
+  await addEvent("info", p.kind, `${p.title}؛ از نوتیفیکیشن‌ها یا تلگرام تأیید یا رد کنید.`, { telegram: false });
   if (await telegramSuggestEnabled(p.kind)) {
     const t = await sendSuggestion({ id: pending.id, title: p.title, body: p.body }).catch(() => null);
     if (t?.ref) await setPendingTg(pending.id, t.ref);
@@ -79,6 +89,7 @@ export async function resolveSuggestion(id: string, action: "approve" | "reject"
     return { ok: false, error: "این بریج دیگر وجود ندارد." };
   }
 
+  let outcome = "";
   if (p.kind === "proto") {
     const proto = val as Proto;
     if (!bridgeProtos(b.cdn).includes(proto)) {
@@ -86,7 +97,7 @@ export async function resolveSuggestion(id: string, action: "approve" | "reject"
       return { ok: false, error: "این پروتکل دیگر فعال نیست." };
     }
     await saveBridgeMon(b.id, { protoActive: proto, protoSuggest: null });
-    await addEvent("info", "proto", `بریج «${b.name}»: پروتکل با تأیید ${by} به ${PROTO_LABEL[proto]} تغییر کرد`);
+    outcome = `بریج «${b.name}»: پروتکل با تأیید ${by} به ${PROTO_LABEL[proto]} تغییر کرد — ${p.body}`;
   } else {
     const cdn = val as Cdn;
     const provs = bridgeProviders(b.cdn).filter((c) => !!sniOf(b.cdn.providers[c]));
@@ -95,12 +106,21 @@ export async function resolveSuggestion(id: string, action: "approve" | "reject"
       return { ok: false, error: "این CDN دیگر فعال نیست." };
     }
     await saveBridgeMon(b.id, { cdnOverride: provs.filter((c) => c !== cdn) });
-    await addEvent("info", "cdn", `بریج «${b.name}»: با تأیید ${by} فقط از ${CDN_LABEL[cdn]} استفاده می‌شود`);
+    outcome = `بریج «${b.name}»: با تأیید ${by} فقط از ${CDN_LABEL[cdn]} استفاده می‌شود — ${p.body}`;
   }
 
   await removePendingById(id);
+  // The suggestion message disappears after approval (both panel and bot).
+  if (p.tg) await deleteSuggestionMessage(p.tg).catch(() => {});
   const r = await applyConfig();
-  if (p.tg) await closeSuggestion(p.tg, `${p.title}\n${r.ok ? "با تأیید انجام شد." : "تأیید شد ولی اعمال ناموفق بود."}`).catch(() => {});
+  const result = r.ok ? outcome : `${outcome} (تأیید شد ولی اعمال ناموفق بود.)`;
+  await addEvent(r.ok ? "info" : "warn", p.kind, result, { telegram: false });
+  // One confirmation message remains; the previous confirmation is removed
+  // before sending the new one. Panel approvals also report here so the admin
+  // chat never keeps a stale suggestion with buttons.
+  if (p.tg || source === "telegram") {
+    await sendConfirmationNotice(`${r.ok ? "✅" : "⚠️"} WinNet · ${result}`).catch(() => {});
+  }
   return { ok: r.ok, error: r.ok ? undefined : "اعمال ناموفق", msgs: r.msgs };
 }
 

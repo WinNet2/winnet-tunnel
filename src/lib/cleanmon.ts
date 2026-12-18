@@ -1,4 +1,4 @@
-import { probeEndpoint } from "./netmon";
+import { probeEndpoint, probeProtoEndpoint } from "./netmon";
 import { addEvent, deleteSetting, getBridge, getSetting, listBridges, setSetting, type BridgeRow } from "./store";
 import { getCleanIpMap, listCleanIps, setBridgeCleanIp, upsertCleanIp } from "./cleanips";
 import { applyConfig } from "./apply";
@@ -16,6 +16,9 @@ export interface CleanIpHealth {
   checkedAt: number;
   lastSwitchAt: number;
   note: string;
+  /** Candidate currently being confirmed (auto-switch round-based decision). */
+  pendingIp?: string;
+  pendingRounds?: number;
 }
 
 /** نقشه‌ی سوئیچ خودکار فعال برای هر (CDN، پروتکل). */
@@ -25,6 +28,7 @@ interface BridgeCleanRt {
   states: Map<string, CleanIpHealth>;
   lastTick: number;
   lastSwitches: Map<string, number>;
+  pending: Map<string, { cand: string; rounds: number }>;
 }
 
 const g = globalThis as typeof globalThis & {
@@ -41,8 +45,11 @@ const TICK_MS = 30_000;
 const HIGH_MS = 1200;
 const DOWN_FAILS = 2;
 const HIGH_STREAK = 3;
-const MIN_SWITCH_MS = 60_000;
+const MIN_SWITCH_MS = 600_000;
 const MAX_CANDIDATES = 5;
+const BETTER = 0.8;
+const MIN_GAIN_MS = 10;
+const CONFIRM_N = 3;
 
 const AUTO_KEY = (bid: string) => `cipauto:${bid}`;
 const LAST_KEY = (bid: string) => `ciplast:${bid}`;
@@ -53,11 +60,41 @@ export interface CleanSwitchInfo {
   from: string;
   to: string;
   ms: number | null;
+  /** Latency of the previous IP when the switch was decided. */
+  fromMs?: number | null;
+  rounds?: number;
+  reason?: "down" | "high" | "better" | "manual" | "legacy";
+  source?: "auto" | "manual" | "legacy";
+  /** Persian evaluation sentence; translated at display time. */
+  note?: string;
 }
 
 export async function getCleanSwitchInfo(bid: string): Promise<Record<string, CleanSwitchInfo>> {
   const raw = await getSetting<unknown>(INFO_KEY(bid), {});
-  return raw && typeof raw === "object" ? (raw as Record<string, CleanSwitchInfo>) : {};
+  const out = raw && typeof raw === "object" ? { ...(raw as Record<string, CleanSwitchInfo>) } : {};
+  // Older versions persisted only the switch timestamp. Expose it too so the
+  // panel never says “no switch yet” when a switch really happened before an update.
+  const last = await readLastSwitches(bid);
+  for (const [key, at] of Object.entries(last)) {
+    if (!out[key] || !out[key].at || at > out[key].at) {
+      out[key] = { ...(out[key] ?? { from: "", to: "", ms: null }), at, source: "legacy", reason: "legacy" };
+    }
+  }
+  return out;
+}
+
+/** Persist the evaluation result of an automatic or manual clean-IP change. */
+export async function saveCleanSwitchInfo(bid: string, key: string, info: CleanSwitchInfo): Promise<void> {
+  const all = await getCleanSwitchInfo(bid);
+  all[key] = info;
+  await setSetting(INFO_KEY(bid), all);
+  // Manual picks count as the latest change too, so auto-switch respects the
+  // same 10-minute cooldown and the UI has a consistent last-switch timestamp.
+  const last = await readLastSwitches(bid);
+  if (!last[key] || info.at > last[key]) {
+    last[key] = info.at;
+    await setSetting(LAST_KEY(bid), last);
+  }
 }
 
 // ───── زمان آخرین سوئیچ خودکار (ذخیره‌شده در دیتابیس) ─────
@@ -150,7 +187,7 @@ export function allCleanStates(): (CleanIpHealth & { bridgeId: string })[] {
 function rtOf(bid: string): BridgeCleanRt {
   let r = RT.get(bid);
   if (!r) {
-    r = { states: new Map(), lastTick: 0, lastSwitches: new Map() };
+    r = { states: new Map(), lastTick: 0, lastSwitches: new Map(), pending: new Map() };
     RT.set(bid, r);
   }
   return r;
@@ -228,6 +265,9 @@ async function checkOne(
     st.ok = null;
     st.latencyMs = null;
     st.code = 0;
+    rt.pending.delete(key);
+    st.pendingIp = undefined;
+    st.pendingRounds = undefined;
   }
 
   const ps = b.cdn.protocols[proto];
@@ -279,12 +319,44 @@ async function checkOne(
     rt.states.set(key, st);
   }
 
-  if (!autoOn) return;
-  const shouldSwitch = st.fails >= DOWN_FAILS || st.highs >= HIGH_STREAK;
-  if (!shouldSwitch) return;
-  if (Date.now() - st.lastSwitchAt < MIN_SWITCH_MS) return;
+  if (!autoOn) {
+    rt.pending.delete(key);
+    st.pendingIp = undefined;
+    st.pendingRounds = undefined;
+    return;
+  }
+  const curDead = st.fails >= DOWN_FAILS;
+  const curHigh = st.highs >= HIGH_STREAK;
+  if (!curDead && !curHigh) {
+    rt.pending.delete(key);
+    st.pendingIp = undefined;
+    st.pendingRounds = undefined;
+    return;
+  }
+  if (!curDead && Date.now() - st.lastSwitchAt < MIN_SWITCH_MS) {
+    st.note = "تغییر لازم است؛ تا ۱۰ دقیقه بعد از آخرین سوئیچ صبر می‌شود مگر قطع کامل IP.";
+    rt.pending.delete(key);
+    return;
+  }
 
-  await autoSwitch(b, cdn, proto, ip, st);
+  await autoSwitch(b, cdn, proto, ip, st, curDead);
+}
+
+async function evalCleanCandidate(b: BridgeRow, cdn: Cdn, proto: Proto, ip: string): Promise<{ ok: boolean; ms: number | null; code: number }> {
+  const prov = b.cdn.providers[cdn];
+  const ps = b.cdn.protocols[proto];
+  const dd: DomainSet = {
+    ...prov,
+    address: ip,
+    host: prov.host || prov.domain,
+    sni: prov.sni || prov.domain,
+  };
+  try {
+    const r = await probeProtoEndpoint(dd, proto, ps.port, ps.path);
+    return { ok: r.ok && r.ms !== null && r.ms <= HIGH_MS, ms: r.ms, code: r.code };
+  } catch {
+    return { ok: false, ms: null, code: 0 };
+  }
 }
 
 async function autoSwitch(
@@ -293,7 +365,10 @@ async function autoSwitch(
   proto: Proto,
   currentIp: string,
   st: CleanIpHealth,
+  dead: boolean,
 ): Promise<void> {
+  const key = `${cdn}:${proto}`;
+  const rt = rtOf(b.id);
   const all = await listCleanIps(cdn, proto);
   const cands = all
     .filter((x) => x.ip !== currentIp && x.latencyMs != null)
@@ -301,74 +376,112 @@ async function autoSwitch(
 
   if (!cands.length) {
     st.note = "آی‌پی جایگزینی موجود نیست";
+    rt.pending.delete(key);
+    st.pendingIp = undefined;
+    st.pendingRounds = undefined;
     st.fails = 0;
     st.highs = 0;
     return;
   }
 
-  const prov = b.cdn.providers[cdn];
-  const ps = b.cdn.protocols[proto];
-
+  // Evaluate candidates with the same stable method as protocol probing:
+  // one warm-up + three HTTP/1.1 samples, median. The best healthy candidate
+  // must also be meaningfully faster than the current IP (20% + 10 ms).
+  let best: { ip: string; ms: number; code: number } | null = null;
   for (const cand of cands) {
-    try {
-      const dd: DomainSet = {
-        ...prov,
-        address: cand.ip,
-        host: prov.host || prov.domain,
-        sni: prov.sni || prov.domain,
-      };
-      const r = await probeEndpoint(dd, proto, ps.port, ps.path);
-      if (!r.ok || r.ms === null || r.ms > HIGH_MS) continue;
-
-      await setBridgeCleanIp(b.id, cdn, proto, cand.ip);
-
-      let res: { ok: boolean };
-      try {
-        res = await applyConfig();
-      } catch {
-        res = { ok: false };
-      }
-
-      if (!res.ok) {
-        await setBridgeCleanIp(b.id, cdn, proto, currentIp).catch(() => {});
-        st.note = "اعمال سوئیچ ناموفق بود، به IP قبلی برگشت";
-        return;
-      }
-
-      st.ip = cand.ip;
-      st.fails = 0;
-      st.highs = 0;
-      st.ok = true;
-      st.latencyMs = r.ms;
-      st.code = r.code;
-      st.lastSwitchAt = Date.now();
-      st.note = `سوئیچ خودکار به ${cand.ip} (${r.ms} ms)`;
-
-      const key = `${cdn}:${proto}`;
-      rtOf(b.id).lastSwitches.set(key, st.lastSwitchAt);
-      await saveLastSwitch(b.id, key, st.lastSwitchAt).catch(() => {});
-      try {
-        const info = await getCleanSwitchInfo(b.id);
-        info[key] = { at: st.lastSwitchAt, from: currentIp, to: cand.ip, ms: r.ms };
-        await setSetting(INFO_KEY(b.id), info);
-      } catch {
-        /* state still lives in memory */
-      }
-
-      await addEvent(
-        "info",
-        "cleanip",
-        `آی‌پی تمیز ${cdn}/${proto} بریج «${b.name}» به ${cand.ip} سوئیچ شد (${r.ms} ms)`,
-      ).catch(() => {});
-      return;
-    } catch {
-      continue;
-    }
+    const r = await evalCleanCandidate(b, cdn, proto, cand.ip);
+    if (!r.ok || r.ms === null) continue;
+    if (!best || r.ms < best.ms) best = { ip: cand.ip, ms: r.ms, code: r.code };
   }
 
-  st.note = "هیچ جایگزین سالمی پیدا نشد";
+  if (!best) {
+    st.note = "هیچ جایگزین سالمی پیدا نشد";
+    rt.pending.delete(key);
+    st.pendingIp = undefined;
+    st.pendingRounds = undefined;
+    st.fails = 0;
+    st.highs = 0;
+    return;
+  }
+
+  const curMs = st.latencyMs;
+  const enough = dead || curMs === null || (best.ms < curMs * BETTER && curMs - best.ms >= MIN_GAIN_MS);
+  if (!enough) {
+    st.note = `${best.ip} (میانه‌ی ۳ نمونه: ${best.ms} ms) به‌اندازه‌ی کافی از ${currentIp} (${curMs ?? "—"} ms) سریع‌تر نیست (حداقل ۲۰٪ و ${MIN_GAIN_MS} ms).`;
+    rt.pending.delete(key);
+    st.pendingIp = undefined;
+    st.pendingRounds = undefined;
+    return;
+  }
+
+  // The streak belongs to the route, not to a specific candidate: changing the
+  // winning candidate does not reset confirmation. It resets only when no
+  // candidate qualifies (above) or the current IP is healthy again.
+  const rounds = (rt.pending.get(key)?.rounds ?? 0) + 1;
+  rt.pending.set(key, { cand: best.ip, rounds });
+  const need = dead ? 1 : CONFIRM_N;
+  if (rounds < need) {
+    st.pendingIp = best.ip;
+    st.pendingRounds = rounds;
+    st.note = `${best.ip} (میانه‌ی ۳ نمونه: ${best.ms} ms) از ${currentIp} (${curMs ?? "قطع"}) بهتر است؛ تأیید ${rounds} از ${need} راند.`;
+    return;
+  }
+
+  await setBridgeCleanIp(b.id, cdn, proto, best.ip);
+  let res: { ok: boolean };
+  try {
+    res = await applyConfig();
+  } catch {
+    res = { ok: false };
+  }
+  if (!res.ok) {
+    await setBridgeCleanIp(b.id, cdn, proto, currentIp).catch(() => {});
+    st.note = "اعمال سوئیچ ناموفق بود، به IP قبلی برگشت";
+    rt.pending.delete(key);
+    st.pendingIp = undefined;
+    st.pendingRounds = undefined;
+    return;
+  }
+
+  const now = Date.now();
+  st.ip = best.ip;
   st.fails = 0;
   st.highs = 0;
+  st.ok = true;
+  st.latencyMs = best.ms;
+  st.code = best.code;
+  st.lastSwitchAt = now;
+  st.pendingIp = undefined;
+  st.pendingRounds = undefined;
+  const evalNote = dead
+    ? `ارزیابی: ${currentIp} قطع بود؛ ${best.ip} با میانه‌ی ۳ نمونه ${best.ms} ms در ${rounds} راند تأیید شد.`
+    : `ارزیابی: ${best.ip} با میانه‌ی ۳ نمونه ${best.ms} ms در ${rounds} راند پیاپی از ${currentIp} (${curMs} ms) بهتر بود.`;
+  st.note = `سوئیچ خودکار به ${best.ip} (${best.ms} ms) — ${evalNote}`;
+
+  rt.lastSwitches.set(key, now);
+  await saveLastSwitch(b.id, key, now).catch(() => {});
+  try {
+    await saveCleanSwitchInfo(b.id, key, {
+      at: now,
+      from: currentIp,
+      to: best.ip,
+      ms: best.ms,
+      fromMs: curMs,
+      rounds,
+      reason: dead ? "down" : "high",
+      source: "auto",
+      note: evalNote,
+    });
+  } catch {
+    /* state still lives in memory */
+  }
+
+  await addEvent(
+    "ok",
+    "cleanip",
+    `آی‌پی تمیز ${cdn}/${proto} بریج «${b.name}» به ${best.ip} سوئیچ شد؛ ${evalNote}`,
+  ).catch(() => {});
+  rt.pending.delete(key);
 }
 
 export function startCleanMon(): void {

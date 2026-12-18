@@ -1,9 +1,10 @@
 "use client";
 import { i18nT } from "@/lib/i18n";
+import { runtimeT } from "@/lib/i18n-runtime";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { dashboardAction, probeAction } from "@/app/actions";
-import { AreaChart, Ring, type Series } from "@/components/Chart";
+import { AreaChart, type Series } from "@/components/Chart";
 import Pager, { SlidePage } from "@/components/Pager";
 import { CopyButton, Empty, Icon, PageHeader, Spinner, fmtBytes, timeAgo } from "@/components/ui";
 import type { Dashboard, DashNode, LiveView } from "@/lib/dashboard";
@@ -12,8 +13,8 @@ import ExitMonitor from "./exits/ExitMonitor";
 import BridgeMonitors from "./BridgeMonitors";
 const EMPTY_LIVE: LiveView = { up: [], down: [], cur: { up: 0, down: 0 } };
 const C = {
-    cyan: "#22d3ee",
-    violet: "#a78bfa",
+    cyan: "#9d8fff",
+    violet: "#c084fc",
     emerald: "#34d399",
     amber: "#fbbf24",
     rose: "#fb7185",
@@ -86,14 +87,14 @@ function Stat({ icon, label, value, sub, color }: {
     color: string;
 }) {
     return (<Card>
-      <div className="flex items-center justify-between">
-        <span className="text-[0.8rem] text-slate-400">{label}</span>
-        <span style={{ color }}>
-          <Icon name={icon} size={18}/>
+      <div className="dash-stat-top">
+        <span className="dash-stat-label">{label}</span>
+        <span className="dash-stat-icon" style={{ color }}>
+          <Icon name={icon} size={16}/>
         </span>
       </div>
-      <div className="mt-3 text-[1.6rem] font-bold leading-none tracking-tight tabular-nums">{value}</div>
-      {sub && <div className="mt-2 text-xs text-slate-500">{sub}</div>}
+      <div className="dash-stat-value tabular-nums">{value}</div>
+      {sub && <div className="dash-stat-sub">{sub}</div>}
     </Card>);
 }
 function Gauge({ icon, label, pct, sub }: {
@@ -103,21 +104,15 @@ function Gauge({ icon, label, pct, sub }: {
     sub: React.ReactNode;
 }) {
     const color = tone(pct);
-    return (<Card>
-      <div className="flex items-center justify-between">
-        <span className="text-[0.8rem] text-slate-400">{label}</span>
-        <span style={{ color }}>
-          <Icon name={icon} size={18}/>
-        </span>
+    const safe = Math.max(0, Math.min(100, pct));
+    return (<div className="res-meter">
+      <div className="res-meter-top">
+        <span className="res-meter-label"><Icon name={icon} size={14}/>{label}</span>
+        <span className="res-meter-value" style={{ color }} dir="ltr">{Math.round(pct)}%</span>
       </div>
-      <div className="mt-4 flex items-center gap-4">
-        <div className="relative grid h-16 w-16 shrink-0 place-items-center">
-          <Ring pct={pct} color={color}/>
-          <span className="absolute text-sm font-bold tabular-nums" dir="ltr">{Math.round(pct)}%</span>
-        </div>
-        <div className="min-w-0 text-xs leading-6 text-slate-500">{sub}</div>
-      </div>
-    </Card>);
+      <div className="res-meter-track"><span className="res-meter-fill" style={{ width: `${safe}%`, background: color }}/></div>
+      <div className="res-meter-sub">{sub}</div>
+    </div>);
 }
 function SpeedBox({ up, down }: {
     up: number;
@@ -265,12 +260,18 @@ export default function DashboardView({ initial, hasDomain, fouOn }: {
           </>)}
       </div>
 
-      {s ? (<div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+      {s ? (<Card className="dash-resources mt-6">
+          <div className="dash-resources-head">
+            <span className="dash-resources-title">{i18nT("منابع سیستم")}</span>
+            <span className="text-[0.63rem] text-slate-500">{i18nT("وضعیت لحظه‌ای سرور")}</span>
+          </div>
+          <div className="dash-resources-grid">
           <Gauge icon="service" label="CPU" pct={s.cpu} sub={<><L>{s.cpus}</L>{" " + i18nT("\u0647\u0633\u062A\u0647")}</>}/>
           <Gauge icon="dashboard" label="RAM" pct={memPct} sub={<><L>{fmtBytes(s.memUsed)}</L>{" " + i18nT("\u0627\u0632") + " "}<L>{fmtBytes(s.memTotal)}</L></>}/>
           <Gauge icon="nodes" label={i18nT("\u062F\u06CC\u0633\u06A9")} pct={diskPct} sub={<><L>{fmtBytes(s.diskUsed)}</L>{" " + i18nT("\u0627\u0632") + " "}<L>{fmtBytes(s.diskTotal)}</L></>}/>
           <Gauge icon="bolt" label={i18nT("\u0628\u0627\u0631 \u0633\u06CC\u0633\u062A\u0645 (1 \u062F\u0642\u06CC\u0642\u0647)")} pct={loadPct} sub={<>Load: <L>{s.load1.toFixed(2)}</L></>}/>
-        </div>) : (<div className="glass mt-6 p-5 text-sm text-slate-500">{i18nT("\u067E\u0627\u06CC\u0634 \u0645\u0646\u0627\u0628\u0639 \u0633\u06CC\u0633\u062A\u0645 \u0631\u0648\u06CC \u0627\u06CC\u0646 \u0645\u0627\u0634\u06CC\u0646 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A.")}</div>)}
+          </div>
+        </Card>) : (<div className="glass mt-6 p-5 text-sm text-slate-500">{i18nT("\u067E\u0627\u06CC\u0634 \u0645\u0646\u0627\u0628\u0639 \u0633\u06CC\u0633\u062A\u0645 \u0631\u0648\u06CC \u0627\u06CC\u0646 \u0645\u0627\u0634\u06CC\u0646 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A.")}</div>)}
 
       <div className="mt-6 grid items-stretch gap-4 lg:grid-cols-3">
         <div className="flex flex-col gap-4 lg:col-span-2">
@@ -322,16 +323,16 @@ export default function DashboardView({ initial, hasDomain, fouOn }: {
         </Card>
       </div>
 
-      {showMonitor && (<section className="mt-8">
-          <h2 className="mb-4 text-lg font-bold">{i18nT("\u0645\u0627\u0646\u06CC\u062A\u0648\u0631\u06CC\u0646\u06AF \u0648 \u0633\u0648\u0626\u06CC\u0686")}</h2>
+      {showMonitor && (<section className="dash-section">
+          <div className="dash-section-head"><h2>{i18nT("\u0645\u0627\u0646\u06CC\u062A\u0648\u0631\u06CC\u0646\u06AF \u0648 \u0633\u0648\u0626\u06CC\u0686")}</h2></div>
           <BridgeMonitors />
           {iran === false && (<div className="mt-6">
               <ExitMonitor variant="dashboard"/>
             </div>)}
         </section>)}
 
-      {iran ? (<section className="mt-8">
-          <h2 className="mb-4 text-lg font-bold">{i18nT("\u0644\u0648\u06A9\u06CC\u0634\u0646\u200C\u0647\u0627")}</h2>
+      {iran ? (<section className="dash-section">
+          <div className="dash-section-head"><h2>{i18nT("\u0644\u0648\u06A9\u06CC\u0634\u0646\u200C\u0647\u0627")}</h2></div>
           {d.nodes.length === 0 ? (<Empty icon="nodes" title={i18nT("\u0647\u0646\u0648\u0632 \u0644\u0648\u06A9\u06CC\u0634\u0646\u06CC \u0646\u0633\u0627\u062E\u062A\u0647\u200C\u0627\u06CC\u062F")} body={i18nT("\u0628\u0631\u0627\u06CC \u0647\u0631 \u0633\u0631\u0648\u0631 \u062E\u0627\u0631\u062C \u06CC\u06A9 \u0644\u0648\u06A9\u06CC\u0634\u0646 \u0628\u0633\u0627\u0632\u06CC\u062F\u061B \u067E\u0646\u0644 \u06CC\u06A9 \u0622\u062F\u0631\u0633 SOCKS \u0644\u0648\u06A9\u0627\u0644 \u0628\u0631\u0627\u06CC \u0647\u0645\u0627\u0646 \u0644\u0648\u06A9\u06CC\u0634\u0646 \u0628\u0647 \u0634\u0645\u0627 \u0645\u06CC\u200C\u062F\u0647\u062F.")} action={<Link href="/nodes" className="btn btn-primary"><Icon name="plus" size={16}/>{" " + i18nT("\u0633\u0627\u062E\u062A \u0644\u0648\u06A9\u06CC\u0634\u0646")}</Link>}/>) : (<>
               <SlidePage k={nCur}>
                 <div className="grid gap-4 md:grid-cols-2">
@@ -376,16 +377,16 @@ export default function DashboardView({ initial, hasDomain, fouOn }: {
             <Empty icon="link" title={i18nT("\u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u0647\u0646\u0648\u0632 \u0628\u0647 \u067E\u0648\u0631\u062A\u0627\u0644 \u0648\u0635\u0644 \u0646\u0634\u062F\u0647")} body={i18nT("\u062F\u0631 \u067E\u0646\u0644 \u0627\u06CC\u0631\u0627\u0646 \u0628\u0631\u0627\u06CC \u0647\u0645\u06CC\u0646 \u0633\u0631\u0648\u0631 \u06CC\u06A9 \u0644\u0648\u06A9\u06CC\u0634\u0646 \u0628\u0633\u0627\u0632\u06CC\u062F\u060C Bundle \u0631\u0627 \u06A9\u067E\u06CC \u06A9\u0646\u06CC\u062F \u0648 \u0627\u06CC\u0646\u062C\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F.")} action={<Link href="/tunnel" className="btn btn-primary"><Icon name="link" size={16}/>{" " + i18nT("\u0648\u0627\u0631\u062F \u06A9\u0631\u062F\u0646 Bundle")}</Link>}/>
           </div>))}
 
-      <section className="mt-8">
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold text-slate-400">{i18nT("\u0622\u062E\u0631\u06CC\u0646 \u0631\u0648\u06CC\u062F\u0627\u062F\u0647\u0627")}</h2>
+      <section className="dash-section">
+        <div className="dash-section-head justify-between">
+          <h2>{i18nT("\u0622\u062E\u0631\u06CC\u0646 \u0631\u0648\u06CC\u062F\u0627\u062F\u0647\u0627")}</h2>
           <Link href="/service" className="text-[0.7rem] text-cyan-300/80 hover:underline">{i18nT("\u0647\u0645\u0647 \u0631\u0648\u06CC\u062F\u0627\u062F\u0647\u0627")}</Link>
         </div>
-        <div className="glass divide-y divide-white/[0.05] overflow-hidden">
+        <div className="glass dash-event-list divide-y divide-white/[0.05] overflow-hidden">
           {d.events.length === 0 && <div className="p-5 text-center text-xs text-slate-600">{i18nT("\u0631\u0648\u06CC\u062F\u0627\u062F\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.")}</div>}
           {d.events.slice(0, 5).map((e) => (<div key={e.id} className="flex items-start gap-3 px-4 py-2 text-xs">
               <span className={`mt-2 dot shrink-0 opacity-70 ${e.level === "error" ? "text-rose-400" : e.level === "warn" ? "text-amber-400" : e.level === "ok" ? "text-emerald-400" : "text-cyan-300"}`}/>
-              <span className="flex-1 leading-6 text-slate-400">{e.message}</span>
+              <span className="flex-1 leading-6 text-slate-400">{runtimeT(e.message)}</span>
               <span className="shrink-0 pt-0.5 text-[0.68rem] text-slate-600">{timeAgo(e.at)}</span>
             </div>))}
         </div>

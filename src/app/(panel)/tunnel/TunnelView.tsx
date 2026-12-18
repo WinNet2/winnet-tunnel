@@ -126,8 +126,8 @@ export default function TunnelView({ initial }: {
         const d = cfg.cdn.providers[c];
         return d.enabled || !!(d.domain || d.address || d.host || d.sni);
     });
-    const roleSwitch = (<div className="glass-flat inline-flex p-1 text-sm" role="tablist">
-      {(["iran", "kharej"] as const).map((r) => (<button key={r} role="tab" aria-selected={cfg.role === r} disabled={busy === "role"} onClick={() => switchRole(r)} className={`rounded-[10px] px-4 py-1.5 transition ${cfg.role === r ? "bg-gradient-to-l from-cyan-400/25 to-indigo-400/25 font-bold text-white" : "text-slate-400 hover:text-slate-200"}`}>
+    const roleSwitch = (<div className="seg-tabs" role="tablist">
+      {(["iran", "kharej"] as const).map((r) => (<button key={r} role="tab" aria-selected={cfg.role === r} data-on={cfg.role === r} disabled={busy === "role"} onClick={() => switchRole(r)} className="seg-tab">
           {r === "iran" ? i18nT("\u0627\u06CC\u0631\u0627\u0646 \u00B7 \u0645\u0633\u062A\u0631") : i18nT("\u062E\u0627\u0631\u062C \u00B7 \u0628\u0631\u06CC\u062C")}
         </button>))}
     </div>);

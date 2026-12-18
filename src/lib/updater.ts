@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { addEvent, getSetting, setSetting } from "./store";
+import { addEvent, deleteSetting, getSetting, setSetting } from "./store";
 import { CONFIG_PATH, XRAY_BIN, isLive, sh, sleep, serviceInfo } from "./system";
 
 export type UpdateKind = "panel" | "xray";
@@ -209,7 +209,20 @@ export async function getUpdateInfo(): Promise<UpdateInfo> {
 }
 
 export async function getUpdateJob(): Promise<UpdateJob | null> {
-  return getSetting<UpdateJob | null>(JOB_KEY, null);
+  const job = await getSetting<UpdateJob | null>(JOB_KEY, null);
+  if (!job) return null;
+  // Finished jobs are intentionally not shown in the UI: the update result is
+  // recorded as an event. Remove the persisted job so old failures (from
+  // earlier versions) and completed progress cards disappear for good.
+  if (job.status === "done" || job.status === "error") {
+    await deleteSetting(JOB_KEY).catch(() => {});
+    return null;
+  }
+  if (job.status === "running" && Date.now() - job.startedAt > 30 * 60_000) {
+    await deleteSetting(JOB_KEY).catch(() => {});
+    return null;
+  }
+  return job;
 }
 
 async function notifyNewVersions(info: UpdateInfo): Promise<void> {

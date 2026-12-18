@@ -32,6 +32,7 @@ import { getCleanIpMap, listCleanIps, reprobeCleanIps, setBridgeCleanIp, type Cl
 import {
   getCleanAutoMap,
   getCleanSwitchInfo,
+  saveCleanSwitchInfo,
   setCleanAuto,
   cleanStatesOf,
   type CleanIpHealth,
@@ -361,7 +362,21 @@ export async function saveBridgeCleanIpAction(
     const list = await listCleanIps(cdn, proto);
     if (!list.some((x) => x.ip === v)) return fail("این آی‌پی در لیست آی‌پی‌های تمیز اسکن‌شده‌ی این CDN و پروتکل نیست.");
   }
+  const before = await getCleanIpMap(id);
+  const prevIp = before[cdn]?.[proto] ?? "";
   await setBridgeCleanIp(id, cdn, proto, v || null);
+  if (prevIp !== v) {
+    const picked = v ? (await listCleanIps(cdn, proto)).find((x) => x.ip === v) : null;
+    await saveCleanSwitchInfo(id, `${cdn}:${proto}`, {
+      at: Date.now(),
+      from: prevIp,
+      to: v,
+      ms: picked?.latencyMs ?? null,
+      source: "manual",
+      reason: "manual",
+      note: v ? "انتخاب دستی آی‌پی تمیز" : "برداشتن آی‌پی تمیز",
+    }).catch(() => {});
+  }
   await addEvent(
     "info",
     "bridge",

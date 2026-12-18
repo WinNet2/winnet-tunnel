@@ -26,9 +26,12 @@ A web panel for managing Xray reverse tunnels on Linux servers. The panel and us
 - Protocol monitor with suggestions or auto-switch (on the bridge)
 - Cloudflare security-challenge detection that pauses switching while active
 - Suggestions with approve/reject buttons in the panel and in Telegram
+- Clean-IP auto-switch with median-of-3 evaluation, 3-round confirmation and persisted last result
+- Notification bell in the header, showing all events and suggestions on every page
 
 **Maintenance**
 - Telegram bot notifications (proxy supported)
+- After approval the suggestion message is removed from Telegram and only the latest confirmation remains
 - Scheduled database backups, optionally sent to Telegram
 - Scheduled log cleanup
 - Configurable time zone (default: Asia/Tehran)

@@ -1,5 +1,6 @@
 "use client";
 import { i18nT, i18nTV } from "@/lib/i18n";
+import { runtimeT } from "@/lib/i18n-runtime";
 import { useState } from "react";
 import { probeBridgeCdnAction, probeBridgeProtoAction, saveBridgeCdnAction, saveBridgeProvidersAction, setBridgeCdnActiveAction, setBridgeProtoActiveAction, setBridgeProtoAutoAction, setBridgeProtoEnabledAction, type BridgeMonView, type BridgeProviderView, type BridgesData, } from "@/app/bridge-actions";
 import { Icon, Spinner, Switch, timeAgo, useUI } from "@/components/ui";
@@ -206,7 +207,7 @@ export default function CdnMonitor({ b, variant = "page", onData, readOnly = fal
                     : undefined}/>);
         })}
       </div>
-      {b.cdn.note && <p className="mt-3 rounded-lg border border-white/[0.07] bg-white/[0.02] px-3 py-2 text-xs leading-6 text-slate-400">{i18nT("\u0622\u062E\u0631\u06CC\u0646 \u0627\u0631\u0632\u06CC\u0627\u0628\u06CC:") + " "}{b.cdn.note}</p>}
+      {b.cdn.note && <p className="mt-3 rounded-lg border border-white/[0.07] bg-white/[0.02] px-3 py-2 text-xs leading-6 text-slate-400">{i18nT("\u0622\u062E\u0631\u06CC\u0646 \u0627\u0631\u0632\u06CC\u0627\u0628\u06CC:") + " "}{runtimeT(b.cdn.note)}</p>}
 
       {ctl && !full && (<div className="mt-3 flex items-center justify-between gap-3 border-t border-white/[0.06] pt-3">
           <span className="text-sm text-slate-300">{i18nT("\u0633\u0648\u0626\u06CC\u0686 \u062E\u0648\u062F\u06A9\u0627\u0631 CDN")}</span>
@@ -313,7 +314,7 @@ export default function CdnMonitor({ b, variant = "page", onData, readOnly = fal
                   </div>);
                 })}
             </div>)}
-          {b.proto.note && <p className="mt-3 rounded-lg border border-white/[0.07] bg-white/[0.02] px-3 py-2 text-xs leading-6 text-slate-400">{i18nT("\u0622\u062E\u0631\u06CC\u0646 \u0627\u0631\u0632\u06CC\u0627\u0628\u06CC:") + " "}{b.proto.note}</p>}
+          {b.proto.note && <p className="mt-3 rounded-lg border border-white/[0.07] bg-white/[0.02] px-3 py-2 text-xs leading-6 text-slate-400">{i18nT("\u0622\u062E\u0631\u06CC\u0646 \u0627\u0631\u0632\u06CC\u0627\u0628\u06CC:") + " "}{runtimeT(b.proto.note)}</p>}
           {ctl && full && (<div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-4">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="text-sm text-slate-300">{i18nT("\u0633\u0648\u0626\u06CC\u0686 \u062E\u0648\u062F\u06A9\u0627\u0631 \u067E\u0631\u0648\u062A\u06A9\u0644")}</span>

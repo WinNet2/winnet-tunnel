@@ -139,6 +139,7 @@ export default function SecurityPanels({ initial }: {
 
       <div className="lg:col-span-2">
         <Card title={i18nT("\u0645\u062F\u06CC\u0631\u0627\u0646 \u067E\u0646\u0644")} icon="user">
+          <p className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-xs leading-6 text-slate-500">{i18nT("همه‌ی مدیران پنل دسترسی کامل دارند. برای هر نفر یک حساب جدا با 2FA بسازید تا بتوانید دسترسی‌اش را جدا ببندید.")}</p>
           <div className="glass-flat divide-y divide-white/[0.06] overflow-hidden">
             {d.admins.map((a) => (<div key={a.id} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
                 <div className="flex items-center gap-2">

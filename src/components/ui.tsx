@@ -1,8 +1,9 @@
 "use client";
 import { i18nT, i18nTV } from "@/lib/i18n";
+import { runtimeT } from "@/lib/i18n-runtime";
 import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { approveAlertAction, getAlertsAction, rejectAlertAction, type AlertsData } from "@/app/alert-actions";
+import { approveAlertAction, getAlertsAction, rejectAlertAction, type AlertsData, type AlertEv } from "@/app/alert-actions";
 import type { Pending } from "@/lib/alerts";
 /* ───────── Icons ───────── */
 const P: Record<string, ReactNode> = {
@@ -33,6 +34,7 @@ const P: Record<string, ReactNode> = {
     edit: <><path d="M4 20h4L19 9l-4-4L4 16v4Z"/></>,
     download: <><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></>,
     more: <><circle cx="5" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.3" fill="currentColor" stroke="none"/></>,
+    bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></>,
 };
 export function Icon({ name, size = 18, className = "" }: {
     name: string;
@@ -87,6 +89,13 @@ interface Ctx {
     toast: (kind: Kind, text: string, ms?: number) => void;
     confirm: (o: ConfirmOpts) => Promise<boolean>;
     notify: (r: ActionResult, okText?: string) => void;
+    /** Global notification feed shown by the header bell. */
+    feed: AlertEv[];
+    pending: Pending[];
+    unread: number;
+    markRead: () => void;
+    approvePending: (id: string) => void;
+    rejectPending: (id: string) => void;
 }
 const UICtx = createContext<Ctx | null>(null);
 export const useUI = () => {
@@ -104,10 +113,22 @@ const POLL_MS = 8000;
 const SILENT_MS = 15000;
 const SEEN_LS = "wnt:alerts:seen";
 const QUIET_LS = "wnt:alerts:quiet";
+const BELL_SEEN_LS = "wnt:notif:seen";
 function readNum(k: string): number | null {
     try {
         const v = Number(localStorage.getItem(k) || "");
         return Number.isFinite(v) && v > 0 ? v : null;
+    }
+    catch {
+        return null;
+    }
+}
+function readBellSeen(): number | null {
+    try {
+        const raw = localStorage.getItem(BELL_SEEN_LS);
+        if (raw === null) return null;
+        const v = Number(raw);
+        return Number.isFinite(v) && v >= 0 ? v : null;
     }
     catch {
         return null;
@@ -143,6 +164,8 @@ export function UIProvider({ children }: {
     const onLogin = pathname?.startsWith("/login");
     const [toasts, setToasts] = useState<ToastItem[]>([]);
     const [pending, setPending] = useState<Pending[]>([]);
+    const [feed, setFeed] = useState<AlertEv[]>([]);
+    const [unread, setUnread] = useState(0);
     const [hidden, setHidden] = useState<Set<string>>(new Set());
     const [acting, setActing] = useState<string | null>(null);
     const [dlg, setDlg] = useState<(ConfirmOpts & {
@@ -167,6 +190,21 @@ export function UIProvider({ children }: {
         setTimeout(() => setToasts((t) => t.filter((x) => !x.leaving)), EXIT_MS);
     }, []);
     const confirm = useCallback((o: ConfirmOpts) => new Promise<boolean>((resolve) => setDlg({ ...o, resolve })), []);
+    /** Keep the bell's read pointer in localStorage; it is shared by all pages/tabs. */
+    const rememberFeed = useCallback((recent: AlertEv[], pendingCount: number) => {
+        setFeed(recent);
+        let seen = readBellSeen();
+        if (seen === null) {
+            seen = recent[0]?.id ?? 0;
+            try { localStorage.setItem(BELL_SEEN_LS, String(seen)); } catch { /* ignore */ }
+        }
+        setUnread(recent.filter((e) => e.id > seen!).length + pendingCount);
+    }, []);
+    const markRead = useCallback(() => {
+        const top = feed.reduce((m, e) => Math.max(m, e.id), 0);
+        try { localStorage.setItem(BELL_SEEN_LS, String(top)); } catch { /* ignore */ }
+        setUnread(pending.length);
+    }, [feed, pending.length]);
     /** رویدادهای تازه را بی‌صدا از صف برمی‌داریم و نشانگر «دیده‌شده» را جلو می‌بریم. */
     const drain = useCallback((attempt = 0) => {
         if (busy.current) {
@@ -181,6 +219,7 @@ export function UIProvider({ children }: {
                 const res = await getAlertsAction(cur);
                 if (res.ok && res.data) {
                     setPending(res.data.pending);
+                    rememberFeed(res.data.recent, res.data.pending.length);
                     const next = Math.max(cur, res.data.maxId);
                     lastId.current = next;
                     writeSeen(next);
@@ -193,29 +232,30 @@ export function UIProvider({ children }: {
                 busy.current = false;
             }
         })();
-    }, []);
+    }, [rememberFeed]);
     useEffect(() => {
         drainRef.current = drain;
     }, [drain]);
     const notify = useCallback((r: ActionResult, okText = i18nT("\u0627\u0646\u062C\u0627\u0645 \u0634\u062F")) => {
         lastNotifyAt.current = Date.now();
         writeQuiet(Date.now() + SILENT_MS);
+        const ok = runtimeT(okText);
         const msgs = r.msgs ?? [];
         const errs = msgs.filter((m) => m.level === "error");
         const warns = msgs.filter((m) => m.level === "warn");
         const preview = msgs.some((m) => m.text.includes(i18nT("\u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634")));
         if (!r.ok || errs.length) {
             const text = r.error || errs.map((m) => m.text).join("\n") || i18nT("\u062E\u0637\u0627 \u062F\u0631 \u0627\u0646\u062C\u0627\u0645 \u0639\u0645\u0644\u06CC\u0627\u062A");
-            toast("error", text);
+            toast("error", runtimeT(text));
         }
         else if (warns.length) {
-            toast("warn", `${okText}\n${warns.map((m) => m.text).join("\n")}`);
+            toast("warn", `${ok}\n${warns.map((m) => runtimeT(m.text)).join("\n")}`);
         }
         else if (preview) {
-            toast("info", i18nTV("\u27E60\u27E7\nXray \u0631\u0648\u06CC \u0627\u06CC\u0646 \u0645\u0627\u0634\u06CC\u0646 \u0646\u0635\u0628 \u0646\u06CC\u0633\u062A\u061B \u0641\u0642\u0637 \u06A9\u0627\u0646\u0641\u06CC\u06AF \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F.", okText));
+            toast("info", i18nTV("\u27E60\u27E7\nXray \u0631\u0648\u06CC \u0627\u06CC\u0646 \u0645\u0627\u0634\u06CC\u0646 \u0646\u0635\u0628 \u0646\u06CC\u0633\u062A\u061B \u0641\u0642\u0637 \u06A9\u0627\u0646\u0641\u06CC\u06AF \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F.", ok));
         }
         else {
-            toast("ok", okText);
+            toast("ok", ok);
         }
         // فوراً + با چند تأخیر، رویدادهای همین عملیات را بی‌صدا مصرف کن.
         drain(0);
@@ -233,6 +273,7 @@ export function UIProvider({ children }: {
                 return;
             const d: AlertsData = r.data;
             setPending(d.pending);
+            rememberFeed(d.recent, d.pending.length);
             if (lastId.current === null && stored === null) {
                 // اولین بار در این مرورگر: رویدادهای قدیمی نمایش داده نمی‌شوند.
                 lastId.current = d.maxId;
@@ -245,7 +286,7 @@ export function UIProvider({ children }: {
             if (fresh.length > 0 && !silent) {
                 if (fresh.length === 1) {
                     const e = fresh[0];
-                    toast(kindOf(e.level), `${e.scope ? `[${e.scope}] ` : ""}${e.message}`);
+                    toast(kindOf(e.level), `${e.scope ? `[${e.scope}] ` : ""}${runtimeT(e.message)}`);
                 }
                 else {
                     const maxKind: Kind = fresh.some((e) => e.level === "error")
@@ -268,7 +309,7 @@ export function UIProvider({ children }: {
         finally {
             busy.current = false;
         }
-    }, [toast]);
+    }, [toast, rememberFeed]);
     useEffect(() => {
         if (onLogin)
             return;
@@ -314,7 +355,7 @@ export function UIProvider({ children }: {
         dlg?.resolve(v);
         setDlg(null);
     }
-    return (<UICtx.Provider value={{ toast, confirm, notify }}>
+    return (<UICtx.Provider value={{ toast, confirm, notify, feed, pending, unread, markRead, approvePending: (id) => void approve(id), rejectPending: (id) => void reject(id) }}>
       {children}
       <div className="toast-stack" aria-live="polite">
         {visible.map((p) => (<SuggestCard key={p.id} p={p} busy={acting === p.id} onApprove={() => approve(p.id)} onReject={() => reject(p.id)} onHide={() => hide(p.id)}/>))}
@@ -368,8 +409,8 @@ function SuggestCard({ p, busy, onApprove, onReject, onHide }: {
           <Icon name="bolt" size={16}/>
         </span>
         <div className="min-w-0 flex-1">
-          <div className="pt-0.5 text-[0.88rem] font-bold text-slate-100">{p.title}</div>
-          <div className="mt-1 text-[0.82rem] leading-7 text-slate-300">{p.body}</div>
+          <div className="pt-0.5 text-[0.88rem] font-bold text-slate-100">{runtimeT(p.title)}</div>
+          <div className="mt-1 text-[0.82rem] leading-7 text-slate-300">{runtimeT(p.body)}</div>
           <div className="mt-3 flex justify-end gap-2">
             <button className="btn btn-sm" disabled={busy} onClick={onReject}>{i18nT("\u0631\u062F")}</button>
             <button className="btn btn-sm btn-primary" disabled={busy} onClick={onApprove}>{i18nT("\u062A\u0623\u06CC\u06CC\u062F \u0648 \u0633\u0648\u0626\u06CC\u0686")}</button>
@@ -465,12 +506,13 @@ export function PageHeader({ title, subtitle, actions }: {
     subtitle?: string;
     actions?: ReactNode;
 }) {
-    return (<div className="mb-7 flex flex-wrap items-end justify-between gap-4">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
-        {subtitle && <p className="mt-1.5 text-sm leading-7 text-slate-400">{subtitle}</p>}
+    return (<div className="page-head">
+      <div className="min-w-0">
+        <div className="page-head-kicker">WinNet Tunnel</div>
+        <h1 className="page-head-title">{title}</h1>
+        {subtitle && <p className="page-head-sub">{subtitle}</p>}
       </div>
-      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
+      {actions && <div className="page-head-actions">{actions}</div>}
     </div>);
 }
 export function Empty({ icon, title, body, action }: {

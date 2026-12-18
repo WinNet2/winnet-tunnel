@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { logoutAction } from "@/app/actions";
 import { Icon, Logo } from "./ui";
 import LangToggle from "./LangToggle";
+import NotificationBell from "./NotificationBell";
 import type { UiLang } from "@/lib/i18n";
 
 type Role = "iran" | "kharej";
@@ -172,6 +173,7 @@ export default function Shell({ role, username, serverName, lang, children }: {
             <span className="app-desktop-page">{title}</span>
           </div>
           <div className="app-topbar-actions">
+            <NotificationBell />
             <span className="app-role-chip app-role-top"><span className={`dot ${role === "iran" ? "text-cyan-300" : "text-violet-300"}`} />{roleLabel}</span>
             <LangToggle lang={lang} className="app-lang-top" />
           </div>

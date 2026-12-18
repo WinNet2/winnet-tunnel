@@ -4,7 +4,7 @@ import { assertAdmin } from "@/lib/auth";
 import type { Msg } from "@/lib/apply";
 import { listPending, type Pending } from "@/lib/alerts";
 import { resolveSuggestion } from "@/lib/tgbot";
-import { getSetting, recentEvents, setSetting } from "@/lib/store";
+import { recentEvents } from "@/lib/store";
 import { getNotif } from "@/lib/notif";
 import type { NotifKey } from "@/lib/notif-types";
 
@@ -14,15 +14,17 @@ export interface AlertEv {
   scope: string;
   message: string;
   at: string;
+  /** Background event that should also pop as a toast (not every event). */
+  toast: boolean;
 }
 export interface AlertsData {
   pending: Pending[];
   events: AlertEv[];
+  /** Recent notification feed for the header bell, newest first. */
+  recent: AlertEv[];
   maxId: number;
 }
 type Res<T = undefined> = { ok: boolean; error?: string; data?: T; msgs?: Msg[] };
-
-const SEEN_KEY = "alertSeen";
 
 /**
  * فقط رویدادهای پس‌زمینه (مانیتورها) به‌صورت نوتیف نمایش داده می‌شوند تا نوتیف کارهای
@@ -43,34 +45,34 @@ function toastable(scope: string, message: string): boolean {
  * فقط رویدادهای قابل‌نوتیف (پس‌زمینه) برگردانده می‌شوند؛ maxId همیشه کل رویدادها را جلو می‌برد.
  */
 export async function getAlertsAction(sinceId: number): Promise<Res<AlertsData>> {
-  const a = await assertAdmin();
-  const [pendingRaw, ev, prefs] = await Promise.all([listPending(), recentEvents(30), getNotif()]);
+  await assertAdmin();
+  const [pendingRaw, ev, prefs] = await Promise.all([listPending(), recentEvents(60), getNotif()]);
   const pending = pendingRaw.filter((p) => prefs.panel[p.kind === "proto" ? "suggestProto" : "suggestCdn"]);
 
   const rows = [...ev].sort((x, y) => x.id - y.id);
   const maxId = rows.length ? rows[rows.length - 1].id : 0;
-
-  const map = await getSetting<Record<string, number>>(SEEN_KEY, {});
-  const admin = a as { id?: string | number; username?: string };
-  const key = String(admin.id ?? admin.username ?? "admin");
-  const persisted = Number(map[key]) || 0;
-
-  const since = Math.max(Number(sinceId) || 0, persisted);
-  const events = rows
-    .filter((e) => e.id > since && toastable(e.scope, e.message) && prefs.panel[e.level as NotifKey] !== false)
-    .map((e) => ({ id: e.id, level: e.level, scope: e.scope, message: e.message, at: e.createdAt.toISOString() }));
-
-  const next = Math.max(maxId, persisted);
-  if (next > persisted) {
-    map[key] = next;
-    await setSetting(SEEN_KEY, map);
-  }
+  // Read state lives in the browser (localStorage) so multiple tabs/pages do
+  // not swallow each other's notifications. Every page reads the same feed.
+  const since = Math.max(0, Number(sinceId) || 0);
+  const recent: AlertEv[] = rows
+    .filter((e) => prefs.panel[e.level as NotifKey] !== false)
+    .map((e) => ({
+      id: e.id,
+      level: e.level,
+      scope: e.scope,
+      message: e.message,
+      at: e.createdAt.toISOString(),
+      toast: toastable(e.scope, e.message),
+    }))
+    .reverse();
+  const events = recent.filter((e) => e.id > since && e.toast).reverse();
 
   return {
     ok: true,
     data: {
       pending: pending.map(({ tg: _tg, ...rest }) => rest),
       events,
+      recent,
       maxId,
     },
   };

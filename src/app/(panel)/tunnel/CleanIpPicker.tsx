@@ -1,5 +1,6 @@
 "use client";
-import { i18nT, i18nTV } from "@/lib/i18n";
+import { currentUiLang, i18nT, i18nTV } from "@/lib/i18n";
+import { runtimeT } from "@/lib/i18n-runtime";
 import { useCallback, useEffect, useState } from "react";
 import { getBridgeCleanIpAction, reprobeBridgeCleanIpsAction, saveBridgeCleanIpAction, setBridgeCleanAutoAction, type BridgeMonView, type BridgesData, type CleanIpHealth, type CleanSwitchInfo, } from "@/app/bridge-actions";
 import { Icon, Spinner, Switch, useUI } from "@/components/ui";
@@ -115,7 +116,7 @@ export default function CleanIpPicker({ b, onData }: {
         <button className="btn btn-sm" disabled={!!busy} onClick={() => void reprobe()}>
           {busy === "reprobe" ? <Spinner size={14}/> : <Icon name="refresh" size={14}/>}{" " + i18nT("\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0644\u06CC\u0633\u062A") + " "}</button>
       </div>
-      <p className="mb-4 text-xs leading-6 text-slate-500">{" " + i18nT("\u0628\u0631\u0627\u06CC \u0647\u0631 CDN \u0648 \u0647\u0631 \u067E\u0631\u0648\u062A\u06A9\u0644 \u062C\u062F\u0627\u06AF\u0627\u0646\u0647 \u0627\u0646\u062A\u062E\u0627\u0628 \u0645\u06CC\u200C\u0634\u0648\u062F \u0648 \u0631\u0648\u06CC \u0647\u0645\u0627\u0646 \u0645\u0633\u06CC\u0631 \u062A\u0627\u0646\u0644 \u0627\u0639\u0645\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F. \u0628\u0627 \u0631\u0648\u0634\u0646\u200C\u06A9\u0631\u062F\u0646 \u0633\u0648\u0626\u06CC\u0686 \u062E\u0648\u062F\u06A9\u0627\u0631\u060C \u0627\u06AF\u0631 \u067E\u06CC\u0646\u06AF \u0622\u06CC\u200C\u067E\u06CC \u0641\u0639\u0644\u06CC \u0628\u0647\u200C\u0634\u062F\u062A \u0628\u0627\u0644\u0627 \u0628\u0631\u0648\u062F \u06CC\u0627 \u06A9\u0627\u0645\u0644 \u0642\u0637\u0639 \u0634\u0648\u062F\u060C \u067E\u0646\u0644 \u062E\u0648\u062F\u0634 \u0622\u06CC\u200C\u067E\u06CC \u062A\u0645\u06CC\u0632 \u0633\u0627\u0644\u0645\u200C\u062A\u0631\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u0645\u06CC\u200C\u06A9\u0646\u062F \u0648 \u0628\u062F\u0648\u0646 \u0631\u06CC\u200C\u0627\u0633\u062A\u0627\u0631\u062A Xray \u0627\u0639\u0645\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F.") + " "}</p>
+      <p className="mb-4 text-xs leading-6 text-slate-500">{" " + i18nT("برای هر CDN و هر پروتکل جداگانه انتخاب می‌شود و روی همان مسیر تانل اعمال می‌شود. سوئیچ خودکار مثل پروتکل است: کاندید سالم با ۱ درخواست گرم‌کردن و میانه‌ی ۳ نمونه سنجیده می‌شود؛ آی‌پی فعلی باید قطع شود (۱ راند) یا کاندید باید ۳ راند پیاپی حداقل ۲۰٪ و ۱۰ms سریع‌تر باشد. بعد از سوئیچ تا ۱۰ دقیقه دوباره سوئیچ نمی‌شود مگر قطع کامل.") + " "}</p>
 
       {cdns.length === 0 || protos.length === 0 ? (<p className="text-sm text-slate-500">{i18nT("\u0627\u0628\u062A\u062F\u0627 \u062D\u062F\u0627\u0642\u0644 \u06CC\u06A9 CDN \u0648 \u06CC\u06A9 \u067E\u0631\u0648\u062A\u06A9\u0644 \u0641\u0639\u0627\u0644 \u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u06CC\u062F.")}</p>) : (<div className="grid gap-3 md:grid-cols-2">
           {cdns.map((c) => (<div key={c} className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
@@ -132,20 +133,15 @@ export default function CleanIpPicker({ b, onData }: {
                     const key = c + p;
                     const si = switchInfo[key];
                     const switchAt = si?.at || h?.lastSwitchAt || 0;
-                    const switchTime = switchAt ? new Date(switchAt).toLocaleTimeString("fa-IR") : "—";
+                    const switchTime = switchAt ? new Date(switchAt).toLocaleTimeString(currentUiLang() === "en" ? "en-GB" : "fa-IR") : "—";
+                    const switchLabel = si?.source === "manual" ? i18nT("آخرین تغییر دستی:") : i18nT("آخرین سوئیچ خودکار:");
                     return (<div key={p} className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
                       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <span className="text-xs font-semibold text-slate-200">{PROTO_SHORT[p]}</span>
-                          {autoOn && h ? (<span className={`badge text-[0.65rem] ${h.ok === false
-                                ? "badge-bad"
-                                : h.latencyMs != null && h.latencyMs > 800
-                                    ? "badge-warn"
-                                    : h.ok
-                                        ? "badge-ok"
-                                        : "badge-mute"}`}>
+                          {autoOn && h ? (<span className={`badge text-[0.65rem] ${h.ok === false ? "badge-bad" : h.ok ? "badge-ok" : "badge-mute"}`}>
                               <span className="dot"/>
-                              {h.ok === false ? (<span>{h.note || i18nT("\u0642\u0637\u0639")}</span>) : h.ok === true ? (<span dir="ltr">{h.latencyMs ?? 0} ms</span>) : (<span>{i18nT("\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631")}</span>)}
+                              {h.ok === false ? (<span>{runtimeT(h.note || i18nT("قطع"))}</span>) : h.ok === true ? (<span>{i18nT("سالم")}</span>) : (<span>{i18nT("در انتظار")}</span>)}
                             </span>) : null}
                           {(busy === key || busy === "a" + key) && <Spinner size={14}/>}
                         </div>
@@ -164,9 +160,11 @@ export default function CleanIpPicker({ b, onData }: {
                       </select>
 
                       <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[0.65rem] text-slate-500">
-                        <span>{switchAt ? <>{i18nT("\u0622\u062E\u0631\u06CC\u0646 \u0633\u0648\u0626\u06CC\u0686 \u062E\u0648\u062F\u06A9\u0627\u0631:") + " "}{switchTime}</> : i18nT("\u0647\u0646\u0648\u0632 \u0633\u0648\u0626\u06CC\u0686 \u062E\u0648\u062F\u06A9\u0627\u0631\u06CC \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F\u0647")}</span>
-                        {si?.from && si?.to && (<span className="ltr" dir="ltr">{si.from} → {si.to} · {si.ms ?? "—"} ms</span>)}
+                        <span>{switchAt ? <>{switchLabel + " "}{switchTime}</> : i18nT("هنوز سوئیچ خودکاری انجام نشده")}</span>
+                        {si?.from && si?.to && (<span className="ltr" dir="ltr">{si.from} → {si.to}{si.ms != null ? ` · ${si.ms} ms` : ""}</span>)}
                       </div>
+                      {h?.note && h.ok !== false && (<p className="mt-1 text-[0.63rem] leading-5 text-slate-500">{runtimeT(h.note)}</p>)}
+                      {si?.note && (<p className="mt-1 text-[0.63rem] leading-5 text-slate-500">{runtimeT(si.note)}</p>)}
                     </div>);
                 })}
               </div>

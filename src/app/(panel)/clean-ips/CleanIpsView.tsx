@@ -1,5 +1,5 @@
 "use client";
-import { i18nT, i18nTV } from "@/lib/i18n";
+import { currentUiLang, i18nT, i18nTV } from "@/lib/i18n";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { clearCleanIpsAction, deleteCleanIpAction, getCleanIpsAction, getScanProgressAction, pingCleanIpsAction, startScanAction, type ScanProgressView, } from "@/app/clean-ips-actions";
 import { Empty, Icon, PageHeader, Spinner, useUI } from "@/components/ui";
@@ -14,8 +14,6 @@ const PING_OPTIONS: {
     { mode: "http", label: "HTTP" },
     { mode: "real", label: "Real" },
 ];
-/** گرید کارت‌های تست پینگ: IP سمت راست ثابت، پینگ وسط ثابت، وضعیت سمت چپ */
-const PING_CARD_GRID = "grid grid-cols-[minmax(0,1fr)_5rem_minmax(0,1fr)] items-center gap-2";
 interface Item {
     ip: string;
     latencyMs: number | null;
@@ -176,9 +174,16 @@ export default function CleanIpsView() {
       </div>);
     }
     const percent = progress ? Math.min(100, Math.round((progress.tested / Math.max(1, progress.count)) * 100)) : 0;
-    const sortedPing = pingRows
-        ? [...pingRows].sort((a, b) => (a.ms ?? Number.POSITIVE_INFINITY) - (b.ms ?? Number.POSITIVE_INFINITY))
-        : null;
+    const pingMap = new Map((pingRows ?? []).map((x): [string, PingRow] => [x.ip, x]));
+    const sortedItems = pingRows
+        ? [...items].sort((a, b) => {
+            const am = pingMap.get(a.ip);
+            const bm = pingMap.get(b.ip);
+            const av = am?.ok && am.ms != null ? am.ms : Number.POSITIVE_INFINITY;
+            const bv = bm?.ok && bm.ms != null ? bm.ms : Number.POSITIVE_INFINITY;
+            return av - bv;
+        })
+        : items;
     return (<div>
       <PageHeader title={i18nT("\u0622\u06CC\u200C\u067E\u06CC \u062A\u0645\u06CC\u0632 \u06A9\u0644\u0648\u062F\u0641\u0644\u0631")} subtitle={i18nT("\u0627\u0632 \u0628\u0627\u0632\u0647\u200C\u0647\u0627\u06CC \u0631\u0633\u0645\u06CC IP \u06A9\u0644\u0648\u062F\u0641\u0644\u0631 \u0648 \u0622\u0631\u0648\u0627\u0646 \u0646\u0645\u0648\u0646\u0647\u200C\u06AF\u06CC\u0631\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F \u0648 \u0647\u0631 \u0622\u06CC\u200C\u067E\u06CC \u0628\u0627 \u062A\u0633\u062A \u0648\u0627\u0642\u0639\u06CC \u0627\u0632 \u0631\u0648\u06CC \u0647\u0645\u06CC\u0646 \u0633\u0631\u0648\u0631 \u0628\u0631\u06CC\u062C \u0628\u0631\u0631\u0633\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0641\u0642\u0637 \u0622\u06CC\u200C\u067E\u06CC\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u0627\u064B \u0633\u0627\u0644\u0645 \u062B\u0628\u062A \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.")}/>
 
@@ -237,14 +242,22 @@ export default function CleanIpsView() {
         <section className="glass p-4 sm:p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
             <div className="text-sm font-bold">{" " + i18nT("\u062A\u0639\u062F\u0627\u062F \u0622\u06CC\u200C\u067E\u06CC \u062A\u0645\u06CC\u0632 \u0630\u062E\u06CC\u0631\u0647\u200C \u0634\u062F\u0647 :") + " "}{items.length}{" " + i18nT("\u0639\u062F\u062F") + " "}</div>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-slate-500">
                 {CDN_LABEL[cdn]} · {PROTO_LABEL[proto]}
               </span>
+              <div className="inline-flex rounded-lg border border-white/10 bg-white/[0.02] p-0.5 text-xs">
+                {PING_OPTIONS.map((o) => (<button key={o.mode} type="button" onClick={() => setPingMode(o.mode)} className={`rounded-md px-2.5 py-1 transition ${pingMode === o.mode ? "bg-cyan-400/20 font-bold text-white" : "text-slate-400 hover:text-slate-200"}`}>
+                    {o.label}
+                  </button>))}
+              </div>
+              <button className="btn btn-primary btn-sm" disabled={pingBusy || busy || items.length === 0} onClick={ping}>
+                {pingBusy ? <Spinner size={12}/> : <Icon name="bolt" size={13}/>}{" " + i18nT("شروع تست") + " "}</button>
               {items.length > 0 && (<button className="btn btn-sm btn-danger" onClick={clearAll} disabled={busy}>
-                  <Icon name="trash" size={13}/>{" " + i18nT("\u062D\u0630\u0641 \u0647\u0645\u0647") + " "}</button>)}
+                  <Icon name="trash" size={13}/>{" " + i18nT("حذف همه") + " "}</button>)}
             </div>
           </div>
+          {pingRows && (<p className="mb-2 text-[0.65rem] text-slate-500">{i18nT("نتایج بر اساس کمترین پینگ مرتب شده‌اند")}</p>)}
 
           {items.length === 0 ? (<p className="text-sm text-slate-500">{i18nT("\u0647\u0646\u0648\u0632 \u0622\u06CC\u200C\u067E\u06CC \u062A\u0645\u06CC\u0632\u06CC \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u062A\u0631\u06A9\u06CC\u0628 \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.")}</p>) : (<div className="overflow-x-auto" dir="rtl">
               <table className="w-full text-sm">
@@ -258,71 +271,36 @@ export default function CleanIpsView() {
                   </tr>
                 </thead>
                 <tbody>
-                  {items.map((it) => (<tr key={it.ip} className="border-b border-white/[0.04] hover:bg-white/[0.02]">
+                  {sortedItems.map((it) => {
+                    const pr = pingMap.get(it.ip);
+                    const ms = pr ? (pr.ok ? pr.ms : null) : it.latencyMs;
+                    const code = pr ? pr.code : it.code;
+                    const failed = !!pr && !pr.ok;
+                    return (<tr key={it.ip} className="border-b border-white/[0.04] hover:bg-white/[0.02]">
                       <td className="p-2 text-center whitespace-nowrap font-mono text-xs">
                         <span dir="ltr">{it.ip}</span>
                       </td>
-                      <td className="p-2 text-center whitespace-nowrap text-xs">
-                        {it.latencyMs != null ? (<span dir="ltr" className={it.latencyMs < 300
-                        ? "text-emerald-300"
-                        : it.latencyMs < 800
-                            ? "text-amber-300"
-                            : "text-rose-300"}>
-                            {it.latencyMs} ms
-                          </span>) : (<span className="text-slate-500">—</span>)}
+                      <td className="p-2 text-center whitespace-nowrap text-xs" title={failed ? (pr?.error ?? i18nT("ناموفق")) : undefined}>
+                        {ms != null ? (<span dir="ltr" className={ms < 300 ? "text-emerald-300" : ms < 800 ? "text-amber-300" : "text-rose-300"}>{ms} ms</span>) : (<span className="text-slate-500">{failed ? i18nT("ناموفق") : "—"}</span>)}
                       </td>
                       <td className="p-2 text-center whitespace-nowrap font-mono text-xs text-slate-400">
-                        <span dir="ltr">{it.code ?? "—"}</span>
+                        <span dir="ltr">{code ?? "—"}</span>
                       </td>
                       <td className="p-2 text-center whitespace-nowrap text-xs text-slate-400">
-                        <span>{new Date(it.okAt).toLocaleString("fa-IR")}</span>
+                        <span>{new Date(it.okAt).toLocaleString(currentUiLang() === "en" ? "en-GB" : "fa-IR")}</span>
                       </td>
                       <td className="p-2 text-center">
-                        <button className="btn btn-ghost btn-sm text-slate-500 hover:text-rose-300" title={i18nT("\u062D\u0630\u0641")} onClick={() => removeItem(it.ip)} disabled={busy}>
+                        <button className="btn btn-ghost btn-sm text-slate-500 hover:text-rose-300" title={i18nT("حذف")} onClick={() => removeItem(it.ip)} disabled={busy}>
                           <Icon name="trash" size={13}/>
                         </button>
                       </td>
-                    </tr>))}
+                    </tr>);
+                  })}
                 </tbody>
               </table>
             </div>)}
         </section>
 
-        <section className="glass p-4 sm:p-5">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="text-sm font-bold">{i18nT("\u062A\u0633\u062A \u067E\u06CC\u0646\u06AF \u0622\u06CC\u200C\u067E\u06CC\u200C\u0647\u0627\u06CC \u062A\u0645\u06CC\u0632")}</div>
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex rounded-lg border border-white/10 bg-white/[0.02] p-0.5 text-xs">
-                {PING_OPTIONS.map((o) => (<button key={o.mode} type="button" onClick={() => setPingMode(o.mode)} className={`rounded-md px-2.5 py-1 transition ${pingMode === o.mode ? "bg-gradient-to-l from-cyan-400/25 to-indigo-400/25 font-bold text-white" : "text-slate-400 hover:text-slate-200"}`}>
-                    {o.label}
-                  </button>))}
-              </div>
-              <button className="btn btn-primary btn-sm" disabled={pingBusy || busy || items.length === 0} onClick={ping}>
-                {pingBusy ? <Spinner size={12}/> : <Icon name="bolt" size={13}/>}{" " + i18nT("\u0634\u0631\u0648\u0639 \u062A\u0633\u062A") + " "}</button>
-            </div>
-          </div>
-
-          {sortedPing === null ? (<p className="text-xs text-slate-500">{i18nT("\u06CC\u06A9 \u062D\u0627\u0644\u062A \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u0648 \u062A\u0633\u062A \u0631\u0627 \u0634\u0631\u0648\u0639 \u06A9\u0646\u06CC\u062F.")}</p>) : sortedPing.length === 0 ? (<p className="text-xs text-slate-500">{i18nT("\u0622\u06CC\u200C\u067E\u06CC \u062A\u0645\u06CC\u0632\u06CC \u0628\u0631\u0627\u06CC \u062A\u0633\u062A \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F.")}</p>) : (<>
-              <p className="mb-2 text-[0.65rem] text-slate-500">{i18nT("\u0646\u062A\u0627\u06CC\u062C \u0628\u0631 \u0627\u0633\u0627\u0633 \u06A9\u0645\u062A\u0631\u06CC\u0646 \u067E\u06CC\u0646\u06AF \u0645\u0631\u062A\u0628 \u0634\u062F\u0647\u200C\u0627\u0646\u062F")}</p>
-              <div className="grid gap-1.5 sm:grid-cols-2">
-                {sortedPing.map((r) => (<div key={r.ip} className={`${PING_CARD_GRID} rounded-lg border border-white/[0.07] bg-white/[0.02] px-3 py-2`}>
-                    <span className="min-w-0 truncate text-end text-xs font-semibold" dir="ltr">
-                      {r.ip}
-                    </span>
-
-                    <span className="text-center text-[0.7rem] tabular-nums" dir="ltr">
-                      {r.ms !== null ? `${r.ms} ms` : "—"}
-                    </span>
-
-                    <span className="flex justify-end">
-                      {r.ok ? (<span className="badge badge-ok text-[0.65rem]">{i18nT("\u0645\u0648\u0641\u0642")}</span>) : (<span className="badge badge-bad max-w-full truncate text-[0.65rem]" title={r.error ?? i18nT("\u0646\u0627\u0645\u0648\u0641\u0642")}>
-                          {r.error ?? i18nT("\u0646\u0627\u0645\u0648\u0641\u0642")}
-                        </span>)}
-                    </span>
-                  </div>))}
-              </div>
-            </>)}
-        </section>
       </div>
     </div>);
 }

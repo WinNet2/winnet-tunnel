@@ -31,13 +31,13 @@ export function AreaChart({ series, height = 120, max }: { series: Series[]; hei
       <defs>
         {series.map((s, i) => (
           <linearGradient key={i} id={`g${uid}${i}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor={s.color} stopOpacity="0.32" />
+            <stop offset="0" stopColor={s.color} stopOpacity="0.22" />
             <stop offset="1" stopColor={s.color} stopOpacity="0" />
           </linearGradient>
         ))}
       </defs>
-      {[0.25, 0.5, 0.75].map((y) => (
-        <line key={y} x1="0" x2={W} y1={H * y} y2={H * y} stroke="rgba(148,163,184,0.1)" strokeDasharray="2 4" vectorEffect="non-scaling-stroke" />
+      {[0.33, 0.66].map((y) => (
+        <line key={y} x1="0" x2={W} y1={H * y} y2={H * y} stroke="rgba(255,255,255,0.055)" strokeDasharray="2 5" vectorEffect="non-scaling-stroke" />
       ))}
       {series.map((s, i) => {
         if (!s.values.length) return null;
@@ -48,7 +48,7 @@ export function AreaChart({ series, height = 120, max }: { series: Series[]; hei
         return (
           <g key={i}>
             <path d={`${line} L${last},${H} L${first},${H} Z`} fill={`url(#g${uid}${i})`} />
-            <path d={line} fill="none" stroke={s.color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+            <path d={line} fill="none" stroke={s.color} strokeWidth="1.75" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
           </g>
         );
       })}
@@ -57,7 +57,7 @@ export function AreaChart({ series, height = 120, max }: { series: Series[]; hei
 }
 
 /** Circular gauge for percentages. */
-export function Ring({ pct, size = 64, color = "#22d3ee" }: { pct: number; size?: number; color?: string }) {
+export function Ring({ pct, size = 64, color = "#9d8fff" }: { pct: number; size?: number; color?: string }) {
   const r = 26;
   const c = 2 * Math.PI * r;
   const p = Math.max(0, Math.min(100, pct));

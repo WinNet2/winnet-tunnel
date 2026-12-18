@@ -3,16 +3,18 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { pipeline } from "node:stream/promises";
-import { addEvent, getSetting, setSetting } from "./store";
+import { addEvent, getConfig, getSetting, setSetting } from "./store";
 import { sendBackupFile } from "./telegram";
 import { DIR } from "./system";
 import type { BackupFile } from "./maintenance-types";
 import { randomUUID } from "node:crypto";
+import { jalaliDateTime } from "./jalali";
 
 export const BACKUP_DIR = `${DIR}/backups`;
-const PREFIX = "winnet-db-";
 const TG_MAX = 49 * 1024 * 1024;
-const NAME_RE = /^winnet-db-[0-9A-Za-z._-]+\.sql\.gz$/;
+// New names are <IP>-<date>-<time>.sql.gz. Keep accepting the legacy
+// winnet-db-* names so already existing backups remain restorable.
+const NAME_RE = /^(?:winnet-db-)?[0-9A-Za-z._-]+\.sql\.gz$/;
 
 export function isBackupFileName(name: string): boolean {
   return NAME_RE.test(name);
@@ -79,7 +81,7 @@ export async function createBackupFile(): Promise<string> {
   fs.mkdirSync(BACKUP_DIR, { recursive: true, mode: 0o700 });
   const stamp = new Date().toISOString().slice(0, 19).replace(/:/g, "-");
   const ipLabel = await backupIpLabel();
-  const file = path.join(BACKUP_DIR, `${PREFIX}${ipLabel}-${stamp}.sql.gz`);
+  const file = path.join(BACKUP_DIR, `${ipLabel}-${stamp}.sql.gz`);
 
   const child = spawn(
     "pg_dump",
@@ -133,7 +135,11 @@ export async function runBackup(opt: { sendTelegram: boolean; keep: number; reas
     if (size > TG_MAX) {
       note = " (بزرگ‌تر از ۵۰ مگابایت؛ فقط روی سرور ذخیره شد)";
     } else {
-      const r = await sendBackupFile(file, `بکاپ دیتابیس WinNet · ${opt.reason}\n${name}\n${mb} MB`);
+      const role = (await getConfig()).role;
+      const panel = role === "iran" ? "پورتال" : "بریج";
+      const jd = jalaliDateTime(new Date());
+      const caption = `بکاپ دیتابیس WinNet - ${panel}\nساعت ${jd.time} - تاریخ ${jd.date}`;
+      const r = await sendBackupFile(file, caption);
       note = r.ok ? " و به تلگرام ارسال شد" : ` (ارسال به تلگرام ناموفق: ${r.desc})`;
     }
   }
