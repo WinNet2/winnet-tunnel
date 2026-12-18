@@ -128,7 +128,7 @@ export async function listForwards(): Promise<ForwardRow[]> {
   return r.map((f) => ({ ...f }));
 }
 
-export async function addEvent(level: "info" | "warn" | "error" | "ok", scope: string, message: string) {
+export async function addEvent(level: "info" | "warn" | "error" | "ok", scope: string, message: string, opts?: { telegram?: boolean }) {
   try {
     await ensureSchema();
     await db.insert(events).values({ level, scope, message });
@@ -136,9 +136,11 @@ export async function addEvent(level: "info" | "warn" | "error" | "ok", scope: s
     /* never let logging break a request */
   }
   // ارسال به تلگرام؛ import پویا برای جلوگیری از وابستگی حلقه‌ای
-  void import("./telegram")
-    .then((m) => m.forwardToTelegram(level, scope, message))
-    .catch(() => {});
+  if (opts?.telegram !== false) {
+    void import("./telegram")
+      .then((m) => m.forwardToTelegram(level, scope, message))
+      .catch(() => {});
+  }
 }
 
 export async function recentEvents(limit = 50) {

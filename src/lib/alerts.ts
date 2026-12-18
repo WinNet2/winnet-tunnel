@@ -20,6 +20,8 @@ export interface Pending {
 const PKEY = "pending";
 const RKEY = "rejected";
 const REJECT_MS = 6 * 3600_000;
+/** Lifetime of a pending suggestion (the panel card auto-hides after 2 minutes too). */
+export const PENDING_TTL_MS = 120_000;
 const MAX = 40;
 
 const valid = (x: Pending | null | undefined): x is Pending =>
@@ -28,7 +30,27 @@ const bridgeOf = (target: string) => target.split(":")[0];
 
 export async function listPending(): Promise<Pending[]> {
   const all = await getSetting<Pending[]>(PKEY, []);
-  return all.filter(valid);
+  const now = Date.now();
+  return all.filter(valid).filter((p) => now - p.at <= PENDING_TTL_MS);
+}
+
+/** Remove expired proposals, forget their buttons in Telegram and apply a short snooze. */
+export async function expirePending(): Promise<number> {
+  const all = await getSetting<Pending[]>(PKEY, []);
+  const now = Date.now();
+  const expired = all.filter((p) => valid(p) && now - p.at > PENDING_TTL_MS);
+  if (!expired.length) return 0;
+  await setSetting(PKEY, all.filter((p) => !expired.includes(p)));
+  const rej = await getSetting<Record<string, number>>(RKEY, {});
+  for (const p of expired) rej[`${p.kind}:${p.target}`] = now + 15 * 60_000;
+  await setSetting(RKEY, rej);
+  try {
+    const tg = await import("./telegram");
+    for (const p of expired) if (p.tg) await tg.deleteSuggestionMessage(p.tg).catch(() => {});
+  } catch {
+    /* ignore telegram failures */
+  }
+  return expired.length;
 }
 
 async function save(list: Pending[]) {

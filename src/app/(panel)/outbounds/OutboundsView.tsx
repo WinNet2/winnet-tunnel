@@ -6,6 +6,7 @@ import { pingExitsAction, type PingRow } from "@/app/exit-actions";
 import { Empty, Icon, PageHeader, Spinner, useUI } from "@/components/ui";
 import Pager, { SlidePage } from "@/components/Pager";
 import type { PingMode } from "@/lib/routing";
+import WarpMasqueModal from "./WarpMasqueModal";
 
 const PER_PAGE = 8;
 
@@ -24,6 +25,7 @@ export default function OutboundsView() {
   const [rows, setRows] = useState<PingRow[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState(0);
+  const [warpOpen, setWarpOpen] = useState(false);
   const inFlight = useRef(false);
 
   const sortedRows = useMemo(() => {
@@ -83,6 +85,13 @@ export default function OutboundsView() {
   return (
     <div>
       <PageHeader title="Outbounds" subtitle="خروجی‌های این بریج. در صفحه Routing می‌توانید ترافیک هر اینباند را به یکی از این‌ها بفرستید." />
+
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs text-slate-500">خروجی‌های بریج — شامل WARP over MASQUE</span>
+        <button className="btn btn-primary btn-sm" onClick={() => setWarpOpen(true)}>
+          <Icon name="bolt" size={15} /> WARP over MASQUE
+        </button>
+      </div>
 
       <section className="glass p-4 sm:p-5">
         {items.length === 0 ? (
@@ -166,6 +175,7 @@ export default function OutboundsView() {
           </>
         )}
       </section>
+      <WarpMasqueModal open={warpOpen} onClose={() => setWarpOpen(false)} onChanged={() => void load()} />
     </div>
   );
 }

@@ -1,4 +1,5 @@
 export type Level = "info" | "warn" | "error" | "ok";
+import type { NotifPrefs } from "./notif-types";
 export const LEVELS: Level[] = ["ok", "warn", "error", "info"];
 export const LEVEL_LABEL: Record<Level, string> = { ok: "موفق", warn: "هشدار", error: "خطا", info: "اطلاعات" };
 
@@ -64,6 +65,7 @@ export interface MaintData {
   backups: BackupFile[];
   sched: SchedState;
   timezone: TimezoneCfg;
+  notif: NotifPrefs;
 }
 
 export const DEF_TG: TgSettings = { enabled: false, tokenEnc: "", chatId: "", proxy: "", levels: ["ok", "warn", "error"] };

@@ -126,7 +126,12 @@ async function cdnDecide(b: BridgeRow, provs: Cdn[], mon: BridgeMonCfg) {
     ? `CDN فعال: ${CDN_LABEL[chosen]}${desired.length ? ` (${names(desired)} کنار گذاشته شد)` : ""}`
     : "هیچ CDN سالمی نیست؛ همه مسیرها دوباره فعال شدند";
   rt.cdnNote = "به‌صورت خودکار سوئیچ شد. " + msg;
-  await addEvent(chosen ? "warn" : "error", "cdn", tag + "سوئیچ خودکار: " + msg);
+  const downNames = provs.filter(isDown).map((c) => CDN_LABEL[c]);
+  const chosenMs = chosen ? rt.cdn.get(chosen)?.latencyMs : null;
+  const evalText = chosen
+    ? `بر اساس آخرین ارزیابی، ${downNames.length ? `${downNames.join("، ")} قطع بود و ` : ""}${CDN_LABEL[chosen]}${chosenMs != null ? ` با ${chosenMs} ms` : ""} بهترین گزینه‌ی سالم است؛ تانل CDN به «${CDN_LABEL[chosen]}» سوئیچ شد`
+    : "بر اساس آخرین ارزیابی هیچ CDN سالمی وجود نداشت؛ همه‌ی مسیرهای CDN دوباره فعال شدند";
+  await addEvent(chosen ? "warn" : "error", "cdn", tag + evalText);
 }
 
 /** یک بار ارزیابی CDNهای یک بریج از پورتال. */

@@ -24,13 +24,13 @@ export const NOTIF_HINT: Record<NotifKey, string> = {
 export interface NotifPrefs {
   /** نمایش در پنل (Toast و کارت پیشنهاد) */
   panel: Record<NotifKey, boolean>;
-  /** ارسال پیشنهادهای سوئیچ به تلگرام (با دکمه تأیید و رد) */
-  telegram: { suggestProto: boolean; suggestCdn: boolean };
+  /** ارسال هر نوع اعلان به تلگرام */
+  telegram: Record<NotifKey, boolean>;
 }
 
 export const DEF_NOTIF: NotifPrefs = {
   panel: { suggestProto: true, suggestCdn: true, ok: true, warn: true, error: true, info: true },
-  telegram: { suggestProto: true, suggestCdn: true },
+  telegram: { suggestProto: true, suggestCdn: true, ok: true, warn: true, error: true, info: true },
 };
 
 export function normalizeNotif(raw: unknown): NotifPrefs {
@@ -38,7 +38,6 @@ export function normalizeNotif(raw: unknown): NotifPrefs {
   const panel = { ...DEF_NOTIF.panel };
   for (const k of NOTIF_KEYS) if (typeof r.panel?.[k] === "boolean") panel[k] = r.panel[k];
   const telegram = { ...DEF_NOTIF.telegram };
-  if (typeof r.telegram?.suggestProto === "boolean") telegram.suggestProto = r.telegram.suggestProto;
-  if (typeof r.telegram?.suggestCdn === "boolean") telegram.suggestCdn = r.telegram.suggestCdn;
+  for (const k of NOTIF_KEYS) if (typeof r.telegram?.[k] === "boolean") telegram[k] = r.telegram[k] as boolean;
   return { panel, telegram };
 }

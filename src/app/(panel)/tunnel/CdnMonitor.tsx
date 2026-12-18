@@ -500,18 +500,31 @@ export default function CdnMonitor({
     </div>
   );
 
+  const revokedNotice = b.portalRevoked ? (
+    <div className="flex items-start gap-2 rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 py-2.5 text-xs leading-6 text-rose-200">
+      <Icon name="alert" size={16} className="mt-0.5 shrink-0 text-rose-300" />
+      <div>
+        <b>این بریج در پورتال معتبر نیست.</b> پورتال گزارش‌های این بریج را رد می‌کند ({b.portalMessage ?? "اخطار"}). احتمالاً لوکیشن در پورتال حذف شده یا UUID آن چرخیده است. Bundle جدید را در سرور خارج وارد کنید یا این بریج را حذف کنید. وضعیت‌های زیر مربوط به آخرین گزارش موفق است و به‌روز نیست.
+      </div>
+    </div>
+  ) : null;
+
   if (full) {
     return (
       <div className="space-y-4">
+        {revokedNotice}
         {cdnCard}
         {protoCard}
       </div>
     );
   }
   return (
-    <div className="grid items-stretch gap-4 lg:grid-cols-2">
-      {cdnCard}
-      {protoCard}
+    <div className="space-y-4">
+      {revokedNotice}
+      <div className="grid items-stretch gap-4 lg:grid-cols-2">
+        {cdnCard}
+        {protoCard}
+      </div>
     </div>
   );
 }

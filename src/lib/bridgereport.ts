@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { addEvent, deleteSetting, getBridge, getConfig, getSetting, listBridges, setSetting, updateBridgeCdn, type BridgeCdn } from "./store";
 import { buildBridgeViews, type BridgeMonView } from "./bridgeview";
-import { getBridgeMon, normalizeBridgeCdn, rtOf, saveBridgeMon, type CdnState, type ProtoState } from "./bridgemon";
+import { getBridgeMon, normalizeBridgeCdn, rtOf, saveBridgeMon, setReportLink, type CdnState, type ProtoState } from "./bridgemon";
 import { applyConfig } from "./apply";
 import { cdnViewOf } from "./netmon";
 import { protoViewOf } from "./protomon";
@@ -122,7 +122,11 @@ async function send(t: ReportTarget, view: BridgeMonView): Promise<Desired | nul
     body: JSON.stringify({ nodeId: t.nodeId, token: t.token, bridges: [view] }),
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    const e = new Error(`HTTP ${res.status}`) as Error & { status?: number };
+    e.status = res.status;
+    throw e;
+  }
   const j = (await res.json().catch(() => null)) as { desired?: Desired } | null;
   return j?.desired ?? null;
 }
@@ -222,10 +226,13 @@ export async function pullBridgeConfig(bid: string): Promise<{ ok: boolean; chan
   if (!view) return { ok: false, changed: false, error: "بریج پیدا نشد." };
   try {
     const desired = await send(t, view);
+    setReportLink(bid, { ok: true, status: 200, at: Date.now() });
     if (!desired) return { ok: false, changed: false, error: "پاسخ معتبری از پورتال دریافت نشد." };
     const changed = await applyDesired(bid, desired, true);
     return { ok: true, changed };
   } catch (e) {
+    const st = (e as Error & { status?: number }).status;
+    setReportLink(bid, { ok: false, status: Number(st) || 0, at: Date.now(), message: (e as Error).message });
     return { ok: false, changed: false, error: `ارتباط با پورتال ناموفق بود (${(e as Error).message})` };
   }
 }
@@ -250,12 +257,15 @@ export async function pushReports(): Promise<void> {
       if (!view) continue;
       try {
         const desired = await send(t, view);
+        setReportLink(b.id, { ok: true, status: 200, at: Date.now() });
         if (R.failed.get(b.id)) {
           R.failed.delete(b.id);
           await addEvent("ok", "report", `بریج «${b.name}»: اتصال گزارش به پورتال برقرار شد`);
         }
         if (desired) await applyDesired(b.id, desired).catch(() => false);
       } catch (e) {
+        const st = (e as Error & { status?: number }).status;
+        setReportLink(b.id, { ok: false, status: Number(st) || 0, at: Date.now(), message: (e as Error).message });
         if (!R.failed.get(b.id)) {
           R.failed.set(b.id, true);
           await addEvent("warn", "report", `بریج «${b.name}»: ارسال گزارش به پورتال ناموفق بود (${(e as Error).message})`);

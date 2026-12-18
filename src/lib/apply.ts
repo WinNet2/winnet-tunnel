@@ -6,6 +6,7 @@ import { getRouting } from "./routing-store";
 import { loadBal, normalizeBalancers, xrayBalancers, xrayObservatory } from "./balancer";
 import { loadBridgeViews } from "./bridges";
 import { getBridgeMon } from "./bridgemon";
+import { getWarpMasqueOutboundConfig } from "./warp";
 import { BRIDGE_SOCKS_PORT } from "./routing";
 import {
   CONFIG_PATH,
@@ -184,6 +185,7 @@ async function buildFinal(
       activeSocksPort: null,
       balancers: bals,
       observe: xrayObservatory(bals, list),
+      warpMasque: await getWarpMasqueOutboundConfig(),
     };
     for (const b of bridgeList) {
       const m = await getBridgeMon(b.id);

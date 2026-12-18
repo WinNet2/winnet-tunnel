@@ -133,7 +133,11 @@ export default function BridgesPanel() {
                     </span>
                     <span className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
                       <span className="badge badge-mute">{b.paths} مسیر</span>
-                      <span className={`badge ${b.live ? "badge-ok" : "badge-mute"}`}><span className="dot" />{b.live ? "زنده" : "بدون آمار"}</span>
+                      {b.portalRevoked ? (
+                        <span className="badge badge-bad"><span className="dot" />باطل‌شده در پورتال</span>
+                      ) : (
+                        <span className={`badge ${b.live ? "badge-ok" : "badge-mute"}`}><span className="dot" />{b.live ? "زنده" : "بدون آمار"}</span>
+                      )}
                     </span>
                   </summary>
                   <div className="mt-4 space-y-4 border-t border-white/[0.06] pt-4">

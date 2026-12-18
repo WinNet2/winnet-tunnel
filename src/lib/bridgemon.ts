@@ -66,6 +66,30 @@ export function dropRt(bid: string) {
   RT.delete(bid);
 }
 
+/** Last bridge→portal report link result (in-memory, per bridge). */
+export interface ReportLinkState {
+  ok: boolean;
+  status: number;
+  at: number;
+  message?: string;
+}
+const LG = globalThis as typeof globalThis & { __winnetReportLinks?: Map<string, ReportLinkState> };
+const RL: Map<string, ReportLinkState> = (LG.__winnetReportLinks ??= new Map());
+export function setReportLink(bid: string, v: ReportLinkState) {
+  RL.set(bid, v);
+}
+export function getReportLink(bid: string): ReportLinkState | null {
+  return RL.get(bid) ?? null;
+}
+export function dropReportLink(bid: string) {
+  RL.delete(bid);
+}
+/** 403/404 from the portal means the node was removed or its UUID was rotated. */
+export function isPortalRevoked(bid: string): boolean {
+  const l = RL.get(bid);
+  return !!l && !l.ok && (l.status === 403 || l.status === 404);
+}
+
 /** همه‌ی وضعیت پروتکل‌ها با شناسه‌ی بریج (برای داشبورد). */
 export function allProtoStates(): (ProtoState & { bridgeId: string })[] {
   return [...RT.entries()].flatMap(([bid, r]) => [...r.proto.values()].map((s) => ({ ...s, bridgeId: bid })));
@@ -98,6 +122,7 @@ export async function deleteBridgeMon(bid: string) {
   await deleteSetting(`bmon:${bid}`);
   await deleteSetting(`cip:${bid}`);
   await deleteSetting(`cipauto:${bid}`);
+  dropReportLink(bid);
   dropRt(bid);
 }
 

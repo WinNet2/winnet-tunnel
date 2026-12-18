@@ -16,6 +16,7 @@ import {
 } from "./types";
 import {
   ACTIVE_OUT_TAG,
+  WARP_MASQUE_TAG,
   BRIDGE_SOCKS_PORT,
   BRIDGE_SOCKS_TAG,
   DEFAULT_OUT_TAG,
@@ -326,6 +327,8 @@ function buildBridge(_cfg: Config, extra: BridgeExtrasX, bridgeList: BridgeView[
       settings: { servers: [{ address: "127.0.0.1", port: e.socksPort }] },
     });
   }
+  // خروجی WARP over MASQUE (اگر از پنل اضافه شده باشد)
+  if (extra.warpMasque) outbounds.push(extra.warpMasque as J);
   // خروجی فعال مانیتور؛ اگر هیچ خروجی سالمی نباشد ترافیک بسته می‌شود
   outbounds.push(
     extra.activeSocksPort
@@ -346,6 +349,7 @@ function buildBridge(_cfg: Config, extra: BridgeExtrasX, bridgeList: BridgeView[
     ACTIVE_OUT_TAG,
     ...extra.exits.filter((e) => e.enabled !== false).map((e) => exitOutTag(e.id)),
     ...balTags,
+    ...(extra.warpMasque ? [WARP_MASQUE_TAG] : []),
   ]);
 
   const rules: J[] = [
@@ -354,14 +358,32 @@ function buildBridge(_cfg: Config, extra: BridgeExtrasX, bridgeList: BridgeView[
     { type: "field", inboundTag: inTags, ip: PRIVATE_NETS, outboundTag: "block" },
   ];
   for (const r of extra.routing) {
-    const ins = r.inbound.filter((t) => inTags.includes(t));
+    if (r.enabled === false) continue;
+    const ins = r.inbound.length ? r.inbound.filter((t) => inTags.includes(t)) : inTags;
     const out = outTagOf(r.outbound);
     if (!ins.length || !out || !validOut.has(out)) continue;
-    rules.push(
-      balTags.has(out)
-        ? { type: "field", inboundTag: ins, balancerTag: out }
-        : { type: "field", inboundTag: ins, outboundTag: out },
-    );
+    const rule: J = { type: "field", inboundTag: ins };
+    const list = (s: string) => s.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
+    if (r.sourceIP?.trim()) rule.source = list(r.sourceIP);
+    if (r.sourcePort?.trim()) rule.sourcePort = r.sourcePort.trim();
+    if (r.vlessRoute?.trim()) rule.vlessRoute = r.vlessRoute.trim();
+    if (r.network?.trim()) rule.network = r.network.trim();
+    if (r.protocol?.trim()) rule.protocol = list(r.protocol);
+    if (r.attrs?.trim()) {
+      const attrs: Record<string, string> = {};
+      for (const p of r.attrs.split(/[\n,]+/)) {
+        const i = p.indexOf("=");
+        if (i > 0) attrs[p.slice(0, i).trim()] = p.slice(i + 1).trim();
+      }
+      if (Object.keys(attrs).length) rule.attrs = attrs;
+    }
+    if (r.ip?.trim()) rule.ip = list(r.ip);
+    if (r.domain?.trim()) rule.domain = list(r.domain);
+    if (r.user?.trim()) rule.user = list(r.user);
+    if (r.port?.trim()) rule.port = r.port.trim();
+    if (balTags.has(out)) rule.balancerTag = out;
+    else rule.outboundTag = out;
+    rules.push(rule);
   }
   // قانون پیش‌فرض: هر ترافیکی که با هیچ قانونی نخورد، از خروجی مستقیم می‌رود.
   rules.push({ type: "field", inboundTag: inTags, outboundTag: DEFAULT_OUT_TAG });

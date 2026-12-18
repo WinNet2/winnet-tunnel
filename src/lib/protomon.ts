@@ -134,7 +134,11 @@ async function protoDecide(b: BridgeRow, protos: Proto[], mon: BridgeMonCfg) {
   LAST.set(b.id, Date.now());
   await saveBridgeMon(b.id, { protoActive: best, protoSuggest: null });
   rt.protoNote = `به‌صورت خودکار از ${SHORT[current]} به ${SHORT[best]} (${bestLat} ms) سوئیچ شد.`;
-  await addEvent("ok", "proto", tag + `پروتکل خودکار به ${PROTO_LABEL[best]} سوئیچ شد (${bestLat} ms)`);
+  await addEvent(
+    "ok",
+    "proto",
+    tag + `بر اساس آخرین ارزیابی، ${SHORT[best]} (${bestLat} ms) از ${SHORT[current]} (${curLat !== null ? `${curLat} ms` : "قطع"}) بهتر بود؛ پروتکل تانل به ${PROTO_LABEL[best]} سوئیچ شد`,
+  );
 }
 
 /** یک بار ارزیابی پروتکل‌های CDN تانل برای یک بریج از پورتال. */

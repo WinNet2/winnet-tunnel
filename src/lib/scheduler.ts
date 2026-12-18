@@ -3,6 +3,7 @@ import { addEvent, getSetting } from "./store";
 import { getBackupCfg, getRetentionCfg, getSched, saveSched } from "./maintenance";
 import { runBackup } from "./backup";
 import { DEF_TIMEZONE, zoneParts, type Every, type TimezoneCfg } from "./maintenance-types";
+import { sh } from "./system";
 
 const g = globalThis as typeof globalThis & { __winnetSched?: { timer?: ReturnType<typeof setInterval>; busy: boolean } };
 const S = (g.__winnetSched ??= { busy: false });
@@ -33,7 +34,13 @@ export async function runLogCleanup(keepDays: number) {
   const pr = await pool.query("delete from wn_probes where created_at < now() - ($1::int * interval '1 day')", [days]);
   const events = ev.rowCount ?? 0;
   const probes = pr.rowCount ?? 0;
-  await addEvent("info", "cleanup", `پاک‌سازی لاگ: ${events} رویداد و ${probes} پروب قدیمی‌تر از ${days} روز حذف شد`);
+  // Also remove temporary files the panel/installer create under /tmp.
+  let files = 0;
+  if (process.platform === "linux") {
+    const f = await sh(`find /tmp -maxdepth 1 -type f -name 'winnet-*.log' -mtime +${days} -print -delete 2>/dev/null | wc -l`);
+    files = Number(f.stdout.trim()) || 0;
+  }
+  await addEvent("info", "cleanup", `پاک‌سازی لاگ: ${events} رویداد، ${probes} پروب و ${files} فایل موقت قدیمی‌تر از ${days} روز حذف شد`);
   return { events, probes };
 }
 
@@ -65,6 +72,12 @@ export async function tick() {
     try {
       const { checkQuotas } = await import("./quota");
       await checkQuotas();
+    } catch {
+      /* next tick */
+    }
+    try {
+      const { expirePending } = await import("./alerts");
+      await expirePending();
     } catch {
       /* next tick */
     }

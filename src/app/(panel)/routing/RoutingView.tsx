@@ -6,7 +6,38 @@ import { Empty, Icon, PageHeader, Spinner, useUI } from "@/components/ui";
 import Pager, { SlidePage } from "@/components/Pager";
 import type { RoutingRule } from "@/lib/routing";
 
-type Draft = { name: string; inbound: string[]; outbound: string };
+type Draft = {
+  name: string;
+  inbound: string[];
+  outbound: string;
+  enabled: boolean;
+  sourceIP: string;
+  sourcePort: string;
+  vlessRoute: string;
+  network: string;
+  protocol: string;
+  attrs: string;
+  ip: string;
+  domain: string;
+  user: string;
+  port: string;
+};
+const BLANK_DRAFT: Draft = {
+  name: "",
+  inbound: [],
+  outbound: "direct",
+  enabled: true,
+  sourceIP: "",
+  sourcePort: "",
+  vlessRoute: "",
+  network: "",
+  protocol: "",
+  attrs: "",
+  ip: "",
+  domain: "",
+  user: "",
+  port: "",
+};
 const PER_PAGE = 6;
 
 export default function RoutingView() {
@@ -20,7 +51,24 @@ export default function RoutingView() {
     const r = await getRoutingAction();
     if (r.ok && r.data) {
       setD(r.data);
-      setRules(r.data.rules.map((x: RoutingRule) => ({ name: x.name, inbound: x.inbound, outbound: x.outbound })));
+      setRules(
+        r.data.rules.map((x: RoutingRule) => ({
+          name: x.name,
+          inbound: x.inbound,
+          outbound: x.outbound,
+          enabled: x.enabled !== false,
+          sourceIP: x.sourceIP ?? "",
+          sourcePort: x.sourcePort ?? "",
+          vlessRoute: x.vlessRoute ?? "",
+          network: x.network ?? "",
+          protocol: x.protocol ?? "",
+          attrs: x.attrs ?? "",
+          ip: x.ip ?? "",
+          domain: x.domain ?? "",
+          user: x.user ?? "",
+          port: x.port ?? "",
+        })),
+      );
     }
   }, []);
 
@@ -51,7 +99,7 @@ export default function RoutingView() {
   const patch = (i: number, p: Partial<Draft>) => setRules((r) => r.map((x, j) => (j === i ? { ...x, ...p } : x)));
   const removeAt = (i: number) => setRules(rules.filter((_, j) => j !== i));
   const addRule = () => {
-    setRules([...rules, { name: "", inbound: [], outbound: "direct" }]);
+    setRules([...rules, { ...BLANK_DRAFT }]);
     setPage(Math.floor(rules.length / PER_PAGE));
   };
 
@@ -117,11 +165,18 @@ export default function RoutingView() {
                       </button>
                     </div>
 
+                    <label className="flex items-center gap-2 text-xs text-slate-400">
+                      <input type="checkbox" checked={r.enabled} onChange={(e) => patch(i, { enabled: e.target.checked })} />
+                      فعال
+                    </label>
+
                     <BridgePicker
                       groups={d.inboundGroups}
                       selectedTags={r.inbound}
                       onChange={(tags) => patch(i, { inbound: tags })}
                     />
+
+                    <AdvancedFields v={r} set={(p) => patch(i, p)} />
 
                     <div className="mt-auto">
                       <div className="mb-1.5 text-xs text-slate-400">اوتباند (خروجی)</div>
@@ -143,6 +198,44 @@ export default function RoutingView() {
         </>
       )}
     </div>
+  );
+}
+
+function AFld({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="block">
+      <span className="mb-1 block text-[0.7rem] text-slate-400">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+function AdvancedFields({ v, set }: { v: Draft; set: (p: Partial<Draft>) => void }) {
+  const C = "field h-8 text-xs";
+  return (
+    <details className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-2">
+      <summary className="cursor-pointer text-xs text-slate-400">شرایط پیشرفته (Source / IP / Domain / Port / ...)</summary>
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        <AFld label="Source IPs"><input className={C} value={v.sourceIP} onChange={(e) => set({ sourceIP: e.target.value })} placeholder="0.0.0.0/8, fc00::/7, geoip:ir" /></AFld>
+        <AFld label="Source port"><input className={C} value={v.sourcePort} onChange={(e) => set({ sourcePort: e.target.value })} placeholder="53,443,1000-2000" /></AFld>
+        <AFld label="VLESS route"><input className={C} value={v.vlessRoute} onChange={(e) => set({ vlessRoute: e.target.value })} placeholder="53,443,1000-2000" /></AFld>
+        <AFld label="Network">
+          <select className={C} value={v.network} onChange={(e) => set({ network: e.target.value })}>
+            <option value="">any</option>
+            <option value="tcp">tcp</option>
+            <option value="udp">udp</option>
+            <option value="tcp,udp">tcp,udp</option>
+          </select>
+        </AFld>
+        <AFld label="Protocol"><input className={C} value={v.protocol} onChange={(e) => set({ protocol: e.target.value })} placeholder="http, tls, bittorrent" /></AFld>
+        <AFld label="Attributes"><input className={C} value={v.attrs} onChange={(e) => set({ attrs: e.target.value })} placeholder=":method=GET, :path=/..." /></AFld>
+        <AFld label="IP"><input className={C} value={v.ip} onChange={(e) => set({ ip: e.target.value })} placeholder="geoip:private, 192.168.0.0/16" /></AFld>
+        <AFld label="Domain Name"><input className={C} value={v.domain} onChange={(e) => set({ domain: e.target.value })} placeholder="example.com, geosite:cn" /></AFld>
+        <AFld label="User"><input className={C} value={v.user} onChange={(e) => set({ user: e.target.value })} placeholder="email1, email2" /></AFld>
+        <AFld label="Port"><input className={C} value={v.port} onChange={(e) => set({ port: e.target.value })} placeholder="443, 1000-2000" /></AFld>
+      </div>
+      <p className="mt-2 text-[0.65rem] leading-5 text-slate-500">فیلدهای خالی یعنی بدون محدودیت. چند مقدار را با کاما یا خط جدید جدا کنید. قوانین به ترتیب از بالا اجرا می‌شوند.</p>
+    </details>
   );
 }
 
@@ -187,7 +280,7 @@ function BridgePicker({
         onKeyDown={(e) => e.key === "Enter" && setOpen((o) => !o)}
         className="field flex min-h-8 cursor-pointer flex-wrap items-center gap-1.5 py-1 text-sm"
       >
-        {selected.length === 0 && <span className="text-slate-500">انتخاب بریج…</span>}
+        {selected.length === 0 && <span className="text-slate-500">همه‌ی بریج‌ها (بدون محدودیت)</span>}
         {selected.map((g) => (
           <span key={g.key} className="inline-flex items-center gap-1 rounded-md border border-cyan-400/40 bg-cyan-400/15 px-2 py-0.5 text-[0.72rem] text-cyan-100">
             {g.label}

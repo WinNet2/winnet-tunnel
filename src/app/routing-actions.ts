@@ -8,7 +8,8 @@ import { getConfig, listBridges } from "@/lib/store";
 import { getRouting, saveRouting } from "@/lib/routing-store";
 import { listExits, type ExitRow } from "@/lib/proxies";
 import { loadBal, normalizeBalancers, xrayBalancers, balTag } from "@/lib/balancer";
-import { DIRECT_VALUE, STRATEGY_LABEL, exitValue, type RoutingRule } from "@/lib/routing";
+import { DIRECT_VALUE, STRATEGY_LABEL, WARP_MASQUE_TAG, WARP_MASQUE_VALUE, exitValue, type RoutingRule } from "@/lib/routing";
+import { getWarpMasqueState } from "@/lib/warp";
 import { bridgeTag, bridgeProviders, bridgeProtos } from "@/lib/xray";
 import { CDNS } from "@/lib/types";
 
@@ -58,7 +59,7 @@ async function groupsOf(cfg: Awaited<ReturnType<typeof getConfig>>): Promise<Inb
 }
 
 async function routingData(): Promise<RoutingData> {
-  const [cfg, rules, st] = await Promise.all([getConfig(), getRouting(), balancerState()]);
+  const [cfg, rules, st, warp] = await Promise.all([getConfig(), getRouting(), balancerState(), getWarpMasqueState()]);
   return {
     role: cfg.role,
     inboundGroups: await groupsOf(cfg),
@@ -70,6 +71,7 @@ async function routingData(): Promise<RoutingData> {
         enabled: st.usable.has(balTag(b.id)),
       })),
       ...st.exits.map((e) => ({ value: exitValue(e.id), label: kindLabel(e), enabled: e.enabled })),
+      ...(warp.outbound ? [{ value: WARP_MASQUE_VALUE, label: "WARP over MASQUE", enabled: true }] : []),
     ],
     rules,
   };
@@ -80,7 +82,24 @@ export async function getRoutingAction(): Promise<Res<RoutingData>> {
   return { ok: true, data: await routingData() };
 }
 
-export async function saveRoutingAction(input: { name: string; inbound: string[]; outbound: string }[]): Promise<Res<RoutingData>> {
+export type RoutingRuleInput = {
+  name: string;
+  inbound: string[];
+  outbound: string;
+  enabled?: boolean;
+  sourceIP?: string;
+  sourcePort?: string;
+  vlessRoute?: string;
+  network?: string;
+  protocol?: string;
+  attrs?: string;
+  ip?: string;
+  domain?: string;
+  user?: string;
+  port?: string;
+};
+
+export async function saveRoutingAction(input: RoutingRuleInput[]): Promise<Res<RoutingData>> {
   await assertAdmin();
   const cfg = await getConfig();
   if (cfg.role !== "kharej") return fail("این بخش فقط روی سرور خارج (بریج) است.");
@@ -93,18 +112,32 @@ export async function saveRoutingAction(input: { name: string; inbound: string[]
     ...st.bals.filter((b) => st.usable.has(balTag(b.id))).map((b) => exitValue(`bal-${b.id}`)),
     ...st.exits.filter((e) => e.enabled).map((e) => exitValue(e.id)),
   ]);
+  if ((await getWarpMasqueState()).outbound) outOk.add(WARP_MASQUE_VALUE);
 
   const rules: RoutingRule[] = [];
+  const s = (v: unknown, max = 600) => String(v ?? "").trim().slice(0, max);
   for (let i = 0; i < input.length; i++) {
     const r = input[i];
     const inbound = (r.inbound ?? []).filter((t) => inOk.has(t));
-    if (!inbound.length) return fail(`قانون ${i + 1}: حداقل یک بریج انتخاب کنید.`);
     if (!outOk.has(r.outbound)) return fail(`قانون ${i + 1}: اوتباند انتخابی نامعتبر یا خاموش است.`);
+    const network = s(r.network, 16).toLowerCase().replace(/\s+/g, "");
+    if (network && !["tcp", "udp", "tcp,udp", "udp,tcp"].includes(network)) return fail(`قانون ${i + 1}: Network نامعتبر است.`);
     rules.push({
       id: randomUUID().slice(0, 8),
-      name: String(r.name ?? "").trim().slice(0, 40) || `قانون ${i + 1}`,
+      name: s(r.name, 40) || `قانون ${i + 1}`,
       inbound,
       outbound: r.outbound,
+      ...(r.enabled === false ? { enabled: false } : {}),
+      sourceIP: s(r.sourceIP),
+      sourcePort: s(r.sourcePort),
+      vlessRoute: s(r.vlessRoute),
+      network,
+      protocol: s(r.protocol),
+      attrs: s(r.attrs),
+      ip: s(r.ip),
+      domain: s(r.domain),
+      user: s(r.user),
+      port: s(r.port),
     });
   }
 
@@ -124,6 +157,7 @@ export async function getOutboundsAction(): Promise<Res<OutboundsData>> {
   const cfg = await getConfig();
   if (cfg.role !== "kharej") return { ok: true, data: { role: cfg.role, bridgeOutbounds: [] } };
   const st = await balancerState();
+  const warp = await getWarpMasqueState();
   return {
     ok: true,
     data: {
@@ -142,6 +176,7 @@ export async function getOutboundsAction(): Promise<Res<OutboundsData>> {
           detail: `${STRATEGY_LABEL[b.strategy]}${b.fallback ? " · با فالبک" : ""}`,
           enabled: st.usable.has(balTag(b.id)),
         })),
+        ...(warp.outbound ? [{ tag: WARP_MASQUE_TAG, label: "WARP over MASQUE", detail: "Cloudflare WARP · MASQUE (HTTP/3)", enabled: true }] : []),
       ],
     },
   };

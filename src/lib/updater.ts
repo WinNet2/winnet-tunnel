@@ -306,6 +306,7 @@ async function runStep(job: UpdateJob, key: string, fn: () => Promise<string | v
     job.error = m;
     job.finishedAt = Date.now();
     await saveJob(job);
+    await addEvent("error", "update", `به‌روزرسانی ${job.kind === "panel" ? "پنل" : "Xray"} در مرحله‌ی «${key}» ناموفق بود: ${m}`).catch(() => {});
     return false;
   }
 }
@@ -357,12 +358,20 @@ export async function startUpdate(kind: UpdateKind): Promise<{ ok: boolean; erro
     startedAt: Date.now(),
   };
   await saveJob(job);
+  await addEvent(
+    "info",
+    "update",
+    kind === "panel"
+      ? `به‌روزرسانی پنل آغاز شد (${fromVersion || "?"} → ${job.toVersion || "جدید"})`
+      : `به‌روزرسانی Xray Core آغاز شد (${fromVersion || "?"} → ${job.toVersion || "جدید"})`,
+  );
   void (kind === "panel" ? runPanelUpdate(job) : runXrayUpdate(job))
     .catch(async (e) => {
       job.status = "error";
       job.error = errText(e);
       job.finishedAt = Date.now();
       await saveJob(job).catch(() => {});
+      await addEvent("error", "update", "به‌روزرسانی ناموفق بود: " + job.error).catch(() => {});
     })
     .finally(() => {
       if (kind !== "panel") G.__winnetUpdateBusy = false;

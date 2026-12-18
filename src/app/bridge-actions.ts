@@ -31,10 +31,12 @@ import {
 import { getCleanIpMap, listCleanIps, reprobeCleanIps, setBridgeCleanIp, type CleanIp } from "@/lib/cleanips";
 import {
   getCleanAutoMap,
+  getCleanSwitchInfo,
   setCleanAuto,
   cleanStatesOf,
   type CleanIpHealth,
   type CleanAutoMap,
+  type CleanSwitchInfo,
 } from "@/lib/cleanmon";
 import { deleteBridgeMon, normalizeBridgeCdn, saveBridgeMon } from "@/lib/bridgemon";
 import { cdnTickFor, saveCdnMonFor } from "@/lib/netmon";
@@ -56,7 +58,7 @@ const fail = (error: string): Res<never> => ({ ok: false, error });
 const str = (v: unknown) => String(v ?? "").trim();
 const LIVE_MS = 60_000;
 
-export type { BridgeMonView, BridgeProviderView, CleanIpHealth, CleanAutoMap };
+export type { BridgeMonView, BridgeProviderView, CleanIpHealth, CleanAutoMap, CleanSwitchInfo };
 
 export interface BridgesData {
   role: "iran" | "kharej";
@@ -83,6 +85,8 @@ export interface BridgeCleanIpData {
   items: CleanIp[];
   /** وضعیت سلامت لحظه‌ای هر IP فعال */
   health: CleanIpHealth[];
+  /** آخرین سوئیچ خودکار هر (CDN، پروتکل) — پایدار حتی بعد از ری‌استارت */
+  switchInfo: Record<string, CleanSwitchInfo>;
 }
 
 async function autoUpdateMap(): Promise<Record<string, boolean>> {
@@ -324,13 +328,14 @@ export async function getBridgeCleanIpAction(id: string): Promise<Res<BridgeClea
   const cfg = await getConfig();
   if (cfg.role !== "kharej") return fail("این بخش فقط روی سرور خارج (بریج) است.");
   if (!(await getBridge(id))) return fail("بریج پیدا نشد.");
-  const [map, items, auto] = await Promise.all([
+  const [map, items, auto, switchInfo] = await Promise.all([
     getCleanIpMap(id),
     listCleanIps(),
     getCleanAutoMap(id),
+    getCleanSwitchInfo(id),
   ]);
   const health = cleanStatesOf(id);
-  return { ok: true, data: { map, auto, items, health } };
+  return { ok: true, data: { map, auto, items, health, switchInfo } };
 }
 
 /**

@@ -46,6 +46,19 @@ const MAX_CANDIDATES = 5;
 
 const AUTO_KEY = (bid: string) => `cipauto:${bid}`;
 const LAST_KEY = (bid: string) => `ciplast:${bid}`;
+const INFO_KEY = (bid: string) => `cipinfo:${bid}`;
+
+export interface CleanSwitchInfo {
+  at: number;
+  from: string;
+  to: string;
+  ms: number | null;
+}
+
+export async function getCleanSwitchInfo(bid: string): Promise<Record<string, CleanSwitchInfo>> {
+  const raw = await getSetting<unknown>(INFO_KEY(bid), {});
+  return raw && typeof raw === "object" ? (raw as Record<string, CleanSwitchInfo>) : {};
+}
 
 // ───── زمان آخرین سوئیچ خودکار (ذخیره‌شده در دیتابیس) ─────
 
@@ -334,6 +347,13 @@ async function autoSwitch(
       const key = `${cdn}:${proto}`;
       rtOf(b.id).lastSwitches.set(key, st.lastSwitchAt);
       await saveLastSwitch(b.id, key, st.lastSwitchAt).catch(() => {});
+      try {
+        const info = await getCleanSwitchInfo(b.id);
+        info[key] = { at: st.lastSwitchAt, from: currentIp, to: cand.ip, ms: r.ms };
+        await setSetting(INFO_KEY(b.id), info);
+      } catch {
+        /* state still lives in memory */
+      }
 
       await addEvent(
         "info",

@@ -2,6 +2,7 @@ import { addEvent, getBridge, getConfig } from "./store";
 import { applyConfig, type Msg } from "./apply";
 import { getTg } from "./maintenance";
 import { sleep } from "./system";
+import { telegramSuggestEnabled } from "./notif";
 import { bridgeProtos, bridgeProviders, sniOf } from "./xray";
 import {
   addPending,
@@ -38,8 +39,10 @@ export async function publishSuggestion(p: { kind: PendingKind; target: string; 
   if (!pending) return;
 
   await addEvent("info", p.kind, `${p.title}؛ از نوتیفیکیشن‌ها یا تلگرام تأیید یا رد کنید.`);
-  const t = await sendSuggestion({ id: pending.id, title: p.title, body: p.body }).catch(() => null);
-  if (t?.ref) await setPendingTg(pending.id, t.ref);
+  if (await telegramSuggestEnabled(p.kind)) {
+    const t = await sendSuggestion({ id: pending.id, title: p.title, body: p.body }).catch(() => null);
+    if (t?.ref) await setPendingTg(pending.id, t.ref);
+  }
 }
 
 /** حذف پیشنهادهای یک نوع برای یک بریج (وقتی دیگر لازم نیستند). */

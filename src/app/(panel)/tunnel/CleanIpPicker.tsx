@@ -9,6 +9,7 @@ import {
   type BridgeMonView,
   type BridgesData,
   type CleanIpHealth,
+  type CleanSwitchInfo,
 } from "@/app/bridge-actions";
 import { Icon, Spinner, Switch, useUI } from "@/components/ui";
 import { CDNS, CDN_LABEL, PROTOS, type Cdn, type Proto } from "@/lib/types";
@@ -35,6 +36,7 @@ export default function CleanIpPicker({ b, onData }: { b: BridgeMonView; onData?
   const [auto, setAuto] = useState<AutoMap>({});
   const [items, setItems] = useState<Item[]>([]);
   const [health, setHealth] = useState<CleanIpHealth[]>([]);
+  const [switchInfo, setSwitchInfo] = useState<Record<string, CleanSwitchInfo>>({});
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -46,6 +48,7 @@ export default function CleanIpPicker({ b, onData }: { b: BridgeMonView; onData?
         setAuto(r.data.auto ?? {});
         setItems(r.data.items);
         setHealth(r.data.health ?? []);
+        setSwitchInfo(r.data.switchInfo ?? {});
       }
     } catch {
       /* ignore */
@@ -146,36 +149,14 @@ export default function CleanIpPicker({ b, onData }: { b: BridgeMonView; onData?
                   const autoOn = !!auto?.[c]?.[p];
                   const h = healthOf(c, p);
                   const key = c + p;
-                  const switchTime = h?.lastSwitchAt ? new Date(h.lastSwitchAt).toLocaleTimeString("fa-IR") : "—";
+                  const si = switchInfo[key];
+                  const switchAt = si?.at || h?.lastSwitchAt || 0;
+                  const switchTime = switchAt ? new Date(switchAt).toLocaleTimeString("fa-IR") : "—";
                   return (
-                    <div key={p} className="space-y-1.5">
-                      <div className="flex items-center gap-2">
-                        <span className="w-24 shrink-0 text-xs text-slate-400">{PROTO_SHORT[p]}</span>
-                        <select
-                          className={`field h-9 min-w-0 flex-1 text-xs ${cur ? "!border-emerald-400/50 !text-emerald-300" : ""}`}
-                          value={cur}
-                          disabled={!!busy}
-                          onChange={(e) => void pick(c, p, e.target.value)}
-                        >
-                          <option value="">بدون آی‌پی تمیز (استفاده از آدرس/دامنه)</option>
-                          {cur && !hasCur && <option value={cur}>{cur} (خارج از لیست)</option>}
-                          {opts.map((x) => (
-                            <option key={x.ip} value={x.ip}>
-                              {x.ip}
-                            </option>
-                          ))}
-                        </select>
-                        {(busy === key || busy === "a" + key) && <Spinner size={14} />}
-                      </div>
-                      <div className="grid grid-cols-[minmax(0,1fr)_5.5rem_minmax(0,1fr)] items-center gap-2">
-                        <span
-                          className="min-w-0 truncate text-start text-[0.65rem] text-slate-500"
-                          title={autoOn ? `آخرین سوئیچ خودکار: ${switchTime}` : undefined}
-                        >
-                          {autoOn ? <>آخرین سوئیچ خودکار: {switchTime}</> : null}
-                        </span>
-
-                        <span className="flex justify-center">
+                    <div key={p} className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-semibold text-slate-200">{PROTO_SHORT[p]}</span>
                           {autoOn && h ? (
                             <span
                               className={`badge text-[0.65rem] ${
@@ -198,9 +179,9 @@ export default function CleanIpPicker({ b, onData }: { b: BridgeMonView; onData?
                               )}
                             </span>
                           ) : null}
-                        </span>
-
-                        <div className="flex items-center justify-end gap-1.5">
+                          {(busy === key || busy === "a" + key) && <Spinner size={14} />}
+                        </div>
+                        <div className="flex items-center gap-1.5">
                           <span className="text-[0.7rem] text-slate-400">سوئیچ خودکار</span>
                           <Switch
                             checked={autoOn}
@@ -209,6 +190,28 @@ export default function CleanIpPicker({ b, onData }: { b: BridgeMonView; onData?
                             onChange={(v) => void toggleAuto(c, p, v)}
                           />
                         </div>
+                      </div>
+
+                      <select
+                        className={`field h-9 w-full text-xs ${cur ? "!border-emerald-400/50 !text-emerald-300" : ""}`}
+                        value={cur}
+                        disabled={!!busy}
+                        onChange={(e) => void pick(c, p, e.target.value)}
+                      >
+                        <option value="">بدون آی‌پی تمیز (استفاده از آدرس/دامنه)</option>
+                        {cur && !hasCur && <option value={cur}>{cur} (خارج از لیست)</option>}
+                        {opts.map((x) => (
+                          <option key={x.ip} value={x.ip}>
+                            {x.ip}
+                          </option>
+                        ))}
+                      </select>
+
+                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[0.65rem] text-slate-500">
+                        <span>{switchAt ? <>آخرین سوئیچ خودکار: {switchTime}</> : "هنوز سوئیچ خودکاری انجام نشده"}</span>
+                        {si?.from && si?.to && (
+                          <span className="ltr" dir="ltr">{si.from} → {si.to} · {si.ms ?? "—"} ms</span>
+                        )}
                       </div>
                     </div>
                   );

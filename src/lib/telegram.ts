@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { decryptSecret } from "./secrets";
 import { getTg } from "./maintenance";
+import { getNotif } from "./notif";
 import type { Level } from "./maintenance-types";
 
 export interface Creds {
@@ -76,6 +77,7 @@ async function tgApi(
 export async function forwardToTelegram(level: Level, scope: string, message: string) {
   const s = await getTg();
   if (!s.enabled || !s.levels.includes(level)) return;
+  if (!(await getNotif()).telegram[level]) return;
   const c = await creds();
   if (!c) return;
   await tgApi("sendMessage", { text: `${ICON[level]} WinNet · ${scope}\n${message}`.slice(0, 3900) }, undefined, c).catch(() => {});
@@ -139,6 +141,13 @@ export async function closeSuggestion(ref: TgRef, text: string): Promise<TgResul
     undefined,
     c,
   );
+}
+
+/** Remove an expired suggestion message from Telegram completely. */
+export async function deleteSuggestionMessage(ref: TgRef): Promise<TgResult> {
+  const c = await creds();
+  if (!c) return { ok: false, desc: "تنظیم نشده" };
+  return tgApi("deleteMessage", { chat_id: ref.chatId, message_id: String(ref.messageId) }, undefined, c);
 }
 
 /** پاسخ به کلیک روی دکمه (برای اینکه علامت لودینگ روی دکمه نماند). */

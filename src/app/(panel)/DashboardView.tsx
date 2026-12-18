@@ -239,6 +239,15 @@ export default function DashboardView({ initial, hasDomain, fouOn }: { initial: 
         </div>
       )}
 
+      {!iran && d.bridge?.revoked && (
+        <div className="glass mb-6 flex items-start gap-3 border-rose-400/30 p-4 text-sm leading-7 text-rose-200">
+          <Icon name="alert" className="mt-1 shrink-0 text-rose-300" />
+          <div>
+            <b>پورتال این بریج را نپذیرفت.</b> لوکیشن در پورتال حذف شده یا UUID آن چرخیده است؛ تا وارد کردن Bundle جدید، این بریج در پورتال فعال نیست.
+          </div>
+        </div>
+      )}
+
       {showGuide && (
         <div className="glass mb-6 p-5">
           <div className="mb-4 flex items-center gap-2 font-bold"><Icon name="bolt" className="text-cyan-300" size={18} /> راه‌اندازی در ۴ قدم</div>
@@ -280,7 +289,7 @@ export default function DashboardView({ initial, hasDomain, fouOn }: { initial: 
           <>
             <Stat icon="link" label="لوکیشن این سرور" color={C.cyan} value={d.bridge?.name ?? "—"} sub={d.bridge ? "Bundle وارد شده" : "Bundle وارد نشده"} />
             <Stat icon="tunnel" label="مسیرهای تعریف‌شده" color={C.violet} value={<L>{d.bridge?.paths ?? 0}</L>} sub="CDN × پروتکل" />
-            <Stat icon="bolt" label="اتصال زنده به پورتال" color={d.bridge?.connections ? C.emerald : C.rose} value={<L>{d.bridge?.connections ?? 0}</L>} sub={d.bridge?.connections ? "تانل برقرار است" : "اتصالی دیده نمی‌شود"} />
+            <Stat icon="bolt" label="اتصال زنده به پورتال" color={d.bridge?.connections ? C.emerald : C.rose} value={<L>{d.bridge?.connections ?? 0}</L>} sub={d.bridge?.revoked ? "پورتال بریج را نپذیرفت" : d.bridge?.connections ? "تانل برقرار است" : "اتصالی دیده نمی‌شود"} />
           </>
         )}
       </div>
@@ -326,13 +335,13 @@ export default function DashboardView({ initial, hasDomain, fouOn }: { initial: 
         <Card>
           <div className="mb-3 font-bold">سرعت هر پروتکل</div>
           <div className="grid gap-2">
-            {d.tunnelPorts.length === 0 && <div className="text-sm text-slate-500">پروتکلی فعال نیست.</div>}
+            {d.tunnelPorts.length === 0 && <div className="text-sm text-slate-500">پروتکل تانل CDN فعالی نیست.</div>}
             {d.tunnelPorts.map((p) => {
               const l = d.liveTraffic[`proto:${p.proto}`] ?? EMPTY_LIVE;
               return (
-                <div key={p.proto} className="glass-flat px-3 py-2.5" dir="ltr">
+                <div key={p.proto} className={`glass-flat px-3 py-2.5 ${p.inUse ? "ring-1 ring-emerald-400/40" : ""}`} dir="ltr">
                   <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-semibold">{PROTO_NAME[p.proto] ?? p.proto}</span>
+                    <span className="flex items-center gap-1.5 font-semibold"><span>{PROTO_NAME[p.proto] ?? p.proto}</span>{p.inUse && <span className="badge badge-ok text-[0.6rem]">در حال عبور ترافیک</span>}</span>
                     <span className="tabular-nums text-slate-500">:{p.port}</span>
                   </div>
                   <div className="mt-1.5">

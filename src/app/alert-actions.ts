@@ -5,6 +5,8 @@ import type { Msg } from "@/lib/apply";
 import { listPending, type Pending } from "@/lib/alerts";
 import { resolveSuggestion } from "@/lib/tgbot";
 import { getSetting, recentEvents, setSetting } from "@/lib/store";
+import { getNotif } from "@/lib/notif";
+import type { NotifKey } from "@/lib/notif-types";
 
 export interface AlertEv {
   id: number;
@@ -42,7 +44,8 @@ function toastable(scope: string, message: string): boolean {
  */
 export async function getAlertsAction(sinceId: number): Promise<Res<AlertsData>> {
   const a = await assertAdmin();
-  const [pending, ev] = await Promise.all([listPending(), recentEvents(30)]);
+  const [pendingRaw, ev, prefs] = await Promise.all([listPending(), recentEvents(30), getNotif()]);
+  const pending = pendingRaw.filter((p) => prefs.panel[p.kind === "proto" ? "suggestProto" : "suggestCdn"]);
 
   const rows = [...ev].sort((x, y) => x.id - y.id);
   const maxId = rows.length ? rows[rows.length - 1].id : 0;
@@ -54,7 +57,7 @@ export async function getAlertsAction(sinceId: number): Promise<Res<AlertsData>>
 
   const since = Math.max(Number(sinceId) || 0, persisted);
   const events = rows
-    .filter((e) => e.id > since && toastable(e.scope, e.message))
+    .filter((e) => e.id > since && toastable(e.scope, e.message) && prefs.panel[e.level as NotifKey] !== false)
     .map((e) => ({ id: e.id, level: e.level, scope: e.scope, message: e.message, at: e.createdAt.toISOString() }));
 
   const next = Math.max(maxId, persisted);

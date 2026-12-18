@@ -1,5 +1,6 @@
 import { bridgeLive } from "./monitor";
 import { getBridgeMon } from "./bridgemon";
+import { getReportLink, isPortalRevoked } from "./bridgemon";
 import { cdnViewOf } from "./netmon";
 import { protoViewOf } from "./protomon";
 import { getSetting, listBridges } from "./store";
@@ -43,6 +44,9 @@ export interface BridgeMonView {
   /** آی‌پی تمیز انتخاب‌شده‌ی بریج برای هر (CDN، پروتکل). */
   cleanIps: CleanIpMap;
   live: boolean;
+  /** روی بریج: پورتال گزارش این بریج را رد کرده (لوکیشن حذف شده یا UUID چرخیده). */
+  portalRevoked?: boolean;
+  portalMessage?: string;
   /** زمان آخرین وضعیت (ms). روی بریج = الان، روی پورتال = زمان دریافت گزارش. */
   reportedAt: number;
 }
@@ -58,6 +62,8 @@ export async function buildBridgeViews(): Promise<BridgeMonView[]> {
     const enabledP = PROTOS.filter((p) => b.cdn.protocols[p].enabled);
     const enabledC = CDNS.filter((c) => b.cdn.providers[c].enabled && !!(b.cdn.providers[c].address || b.cdn.providers[c].domain));
     const flags = Object.fromEntries(PROTOS.map((p) => [p, !!b.cdn.protocols[p].enabled])) as Record<Proto, boolean>;
+    const link = getReportLink(b.id);
+    const revoked = isPortalRevoked(b.id);
     views.push({
       id: b.id,
       name: b.name,
@@ -94,7 +100,9 @@ export async function buildBridgeViews(): Promise<BridgeMonView[]> {
         note: pv.note,
       },
       cleanIps: normalizeCleanIpMap(await getSetting<unknown>(`cip:${b.id}`, {})),
-      live: !!bridgeLive(b.id),
+      live: !!bridgeLive(b.id) && !revoked,
+      portalRevoked: revoked,
+      portalMessage: revoked ? link?.message : undefined,
       reportedAt: Date.now(),
     });
   }

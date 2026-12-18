@@ -2,9 +2,11 @@
 
 import { assertAdmin } from "@/lib/auth";
 import { encryptSecret } from "@/lib/secrets";
-import { deleteBackup, listBackups, restoreBackupFile, runBackup } from "@/lib/backup";
+import { deleteBackup, getRestoreJob, isBackupFileName, listBackups, runBackup, startRestoreJob, type RestoreJob } from "@/lib/backup";
 import { getBackupCfg, getRetentionCfg, getSched, getTg, saveBackupCfg, saveRetentionCfg, saveTg } from "@/lib/maintenance";
 import { sendTest } from "@/lib/telegram";
+import { getNotif, saveNotif } from "@/lib/notif";
+import type { NotifPrefs } from "@/lib/notif-types";
 import { getTimezone, runLogCleanup } from "@/lib/scheduler";
 import { addEvent, setSetting } from "@/lib/store";
 import {
@@ -26,12 +28,13 @@ const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e)).slic
 
 export async function getMaintenanceAction(): Promise<Res<MaintData>> {
   await assertAdmin();
-  const [tg, backup, retention, sched, timezone] = await Promise.all([
+  const [tg, backup, retention, sched, timezone, notif] = await Promise.all([
     getTg(),
     getBackupCfg(),
     getRetentionCfg(),
     getSched(),
     getTimezone(),
+    getNotif(),
   ]);
   return {
     ok: true,
@@ -42,8 +45,16 @@ export async function getMaintenanceAction(): Promise<Res<MaintData>> {
       backups: listBackups(),
       sched,
       timezone,
+      notif,
     },
   };
+}
+
+export async function saveNotifAction(input: NotifPrefs): Promise<Res> {
+  await assertAdmin();
+  await saveNotif(input);
+  await addEvent("info", "system", "تنظیمات نوع اعلان‌ها ذخیره شد");
+  return { ok: true };
 }
 
 export async function saveTimezoneAction(tz: string): Promise<Res> {
@@ -131,24 +142,17 @@ export async function deleteBackupAction(name: string): Promise<Res> {
   }
 }
 
-/** Restore the database from one of the stored backups (a safety backup is taken first). */
-export async function restoreBackupAction(name: string): Promise<Res> {
+/** Start a background restore job (progress is read via getRestoreJobAction). */
+export async function startRestoreAction(name: string, source: "server" | "upload" = "server"): Promise<Res> {
+  const me = await assertAdmin();
+  if (!isBackupFileName(String(name))) return fail("نام فایل بکاپ نامعتبر است.");
+  const r = await startRestoreJob(String(name), { id: me.id, username: me.username, sid: me.sid }, source);
+  return { ok: r.ok, error: r.error };
+}
+
+export async function getRestoreJobAction(): Promise<Res<RestoreJob | null>> {
   await assertAdmin();
-  if (!/^winnet-db-[0-9T-]+\.sql\.gz$/.test(String(name))) return fail("نام فایل بکاپ نامعتبر است.");
-  try {
-    const r = await restoreBackupFile(String(name));
-    await addEvent("warn", "backup", `دیتابیس از بکاپ «${name}» بازگردانی شد (بکاپ ایمنی: ${r.safety})`);
-    try {
-      const { applyConfig } = await import("@/lib/apply");
-      await applyConfig();
-    } catch {
-      /* config apply failure is reported by logs / next apply */
-    }
-    return { ok: true };
-  } catch (e) {
-    await addEvent("error", "backup", "بازگردانی بکاپ ناموفق: " + errMsg(e));
-    return fail("بازگردانی ناموفق: " + errMsg(e));
-  }
+  return { ok: true, data: getRestoreJob() };
 }
 
 export async function saveRetentionAction(input: RetentionCfg): Promise<Res> {
