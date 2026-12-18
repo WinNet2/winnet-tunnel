@@ -1,3 +1,4 @@
+import https from "node:https";
 import { addEvent, getConfig, listBridges, type BridgeRow } from "./store";
 import { isLive, sh } from "./system";
 import { dropSuggestions, publishSuggestion } from "./tgbot";
@@ -55,6 +56,132 @@ export async function probeEndpoint(d: DomainSet, proto: Proto, port: number, pa
 
   const fromCdn = CDN_ONLY_CODES.includes(code) && HTML_RE.test(body);
   return { code, ms, ok: code >= 100 && code < 500 && !fromCdn, blocked: false };
+}
+
+// ───────────── اندازه‌گیری پایدار تأخیر پروتکل (v1.3) ─────────────
+// قبلاً یک curl تک‌نمونه time_starttransfer می‌گرفت. اینجا هر پروتکل:
+//   یک درخواست گرم‌کردن (دور ریخته می‌شود) + ۳ نمونه‌ی پشت‌سرهم
+// همه با HTTP/1.1 (ALPN ثابت) و همان Host/SNI/مسیر؛ عدد نهایی میانه‌ی ۳ نمونه است.
+// TTFB از لحظه‌ی شروع اتصال تا رسیدن هدر پاسخ است تا برای هر سه پروتکل هم‌معنی باشد.
+const PROTO_SAMPLES = 3;
+
+interface ProtoProbe {
+  code: number;
+  ms: number | null;
+  ok: boolean;
+  blocked: boolean;
+  samples?: number;
+}
+
+function probeVerdict(proto: Proto, code: number, blocked: boolean, body: string): { ok: boolean; blocked: boolean } {
+  if (blocked) return { ok: false, blocked: true };
+  if (proto === "httpupgrade") return { ok: code === 101, blocked: false };
+  if (proto === "ws") return { ok: code === 101 || code === 400, blocked: false };
+  const fromCdn = CDN_ONLY_CODES.includes(code) && HTML_RE.test(body);
+  return { ok: code >= 100 && code < 500 && !fromCdn, blocked: false };
+}
+
+/** یک تلاش واقعی HTTPS با SNI و Host همان دامنه، به IP انتخاب‌شده (معادل curl --connect-to). */
+function probeProtoOnce(d: DomainSet, proto: Proto, port: number, path: string, timeoutMs: number): Promise<ProtoProbe> {
+  const upgrade = proto === "ws" || proto === "httpupgrade";
+  const addr = connectAddress(d);
+  const sni = sniOf(d);
+  const host = hostOf(d);
+  return new Promise((resolve) => {
+    let done = false;
+    let hard: ReturnType<typeof setTimeout> | null = null;
+    const t0 = process.hrtime.bigint();
+    const elapsed = () => Number(process.hrtime.bigint() - t0) / 1e6;
+
+    const finish = (v: ProtoProbe) => {
+      if (done) return;
+      done = true;
+      if (hard) clearTimeout(hard);
+      try { req.destroy(); } catch { /* ignore */ }
+      resolve(v);
+    };
+    const failed = () => finish({ code: 0, ms: null, ok: false, blocked: false });
+
+    let req: ReturnType<typeof https.request>;
+    try {
+      req = https.request({
+        host: addr,
+        port,
+        path,
+        method: "GET",
+        servername: sni,
+        headers: { Host: host, ...(upgrade ? { Connection: "Upgrade", Upgrade: "websocket" } : {}) },
+        rejectUnauthorized: false, // مثل curl -k؛ اعتبار گواهی وظیفه‌ی مرورگر کاربر است
+        agent: false,
+        // http.request در تایپ‌های Node این گزینه را ندارد ولی tls آن را می‌شناسد.
+        ...({ ALPNProtocols: ["http/1.1"] } as Record<string, unknown>),
+      } as unknown as https.RequestOptions, (res) => {
+        const code = res.statusCode ?? 0;
+        const ms = Math.round(elapsed());
+        const headers = res.headers;
+        const cf = String(headers["cf-mitigated"] ?? "").toLowerCase();
+        const blocked = cf.includes("challenge");
+        if (blocked) {
+          res.resume();
+          finish({ code, ms: null, ok: false, blocked: true });
+          return;
+        }
+        // فقط پاسخ‌های مشکوک CDN نیاز به دیدن بدنه دارند تا HTML چالش را تشخیص دهیم.
+        if (proto === "xhttp" && CDN_ONLY_CODES.includes(code)) {
+          let body = "";
+          let ended = false;
+          const verdict = () => {
+            if (ended) return;
+            ended = true;
+            const v = probeVerdict(proto, code, false, body);
+            finish({ code, ms: v.ok ? ms : null, ok: v.ok, blocked: false });
+          };
+          res.setEncoding("utf8");
+          res.on("data", (chunk: string) => { if (body.length < 4096) body += chunk.slice(0, 4096 - body.length); });
+          res.on("end", verdict);
+          res.on("error", verdict);
+          setTimeout(verdict, 1500);
+          return;
+        }
+        const v = probeVerdict(proto, code, false, "");
+        res.resume();
+        finish({ code, ms: v.ok ? ms : null, ok: v.ok, blocked: false });
+      });
+    } catch {
+      failed();
+      return;
+    }
+
+    req.on("upgrade", (res, socket) => {
+      const code = res.statusCode ?? 0;
+      const v = probeVerdict(proto, code, false, "");
+      const ms = Math.round(elapsed());
+      socket.destroy();
+      finish({ code, ms: v.ok ? ms : null, ok: v.ok, blocked: false });
+    });
+    req.on("error", failed);
+    req.setTimeout(timeoutMs, failed);
+    hard = setTimeout(failed, timeoutMs + 500);
+    req.end();
+  });
+}
+
+/**
+ * تأخیر پایدار یک پروتکل: ۱ درخواست گرم‌کردن + ۳ نمونه؛ median سه نمونه.
+ * اگر هر نمونه بلاک/ناموفق باشد، سالم نیست و عدد مقایسه‌ای هم نداریم (health و latency جدا).
+ */
+export async function probeProtoEndpoint(d: DomainSet, proto: Proto, port: number, path: string): Promise<ProtoProbe> {
+  const times: number[] = [];
+  let lastCode = 0;
+  for (let i = 0; i <= PROTO_SAMPLES; i++) {
+    const r = await probeProtoOnce(d, proto, port, path, 6000);
+    if (r.blocked) return { code: r.code, ms: null, ok: false, blocked: true };
+    lastCode = r.code;
+    if (!r.ok || r.ms === null) return { code: r.code, ms: null, ok: false, blocked: false };
+    if (i > 0) times.push(r.ms); // نمونه‌ی اول فقط گرم‌کردن است
+  }
+  times.sort((a, b) => a - b);
+  return { code: lastCode, ms: times[Math.floor(times.length / 2)], ok: true, blocked: false, samples: times.length };
 }
 
 const names = (list: Cdn[]) => list.map((c) => CDN_LABEL[c]).join("، ");

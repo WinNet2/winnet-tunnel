@@ -23,7 +23,8 @@ export interface TgUpdate {
   callback_query?: {
     id: string;
     data?: string;
-    message?: { message_id: number; chat: { id: number | string } };
+    from?: { id: number };
+    message?: { message_id: number; chat: { id: number | string; type?: string; username?: string } };
   };
 }
 
@@ -73,10 +74,10 @@ async function tgApi(
   return { ok, desc: desc.split(c.token).join("***"), result };
 }
 
-/** ارسال نوتیفیکیشن پنل به تلگرام. هیچ‌وقت خطا پرتاب نمی‌کند تا حلقه‌ی لاگ ایجاد نشود. */
+/** ارسال نوتیفیکیشن پنل به تلگرام. فقط تنظیمات نوتیف (notif) تعیین می‌کند چه سطحی برود. هیچ‌وقت خطا پرتاب نمی‌کند تا حلقه‌ی لاگ ایجاد نشود. */
 export async function forwardToTelegram(level: Level, scope: string, message: string) {
   const s = await getTg();
-  if (!s.enabled || !s.levels.includes(level)) return;
+  if (!s.enabled) return;
   if (!(await getNotif()).telegram[level]) return;
   const c = await creds();
   if (!c) return;
@@ -87,6 +88,24 @@ export async function sendTest(): Promise<TgResult> {
   const c = await creds();
   if (!c) return { ok: false, desc: "توکن یا Chat ID ذخیره نشده است." };
   return tgApi("sendMessage", { text: "✅ اتصال بات WinNet Tunnel برقرار است." }, undefined, c);
+}
+
+/** بررسی مستقیم از تلگرام: فقط چت خصوصی ادمین مجاز است (نه گروه/کانال). chat.id را برمی‌گرداند. */
+export async function resolvePrivateAdminChat(input: string, opts?: { tokenEnc?: string; proxy?: string }): Promise<TgResult & { chatId?: string }> {
+  const s = await getTg();
+  const token = decryptSecret(opts?.tokenEnc ?? s.tokenEnc);
+  if (!token) return { ok: false, desc: "برای بررسی آیدی، ابتدا توکن ربات را وارد کنید." };
+  const r = await tgApi("getChat", {}, undefined, { token, chatId: input, proxy: opts?.proxy ?? s.proxy });
+  if (!r.ok) return { ok: false, desc: r.desc };
+  const chat = r.result as { id?: unknown; type?: unknown; username?: unknown } | undefined;
+  if (!chat || chat.type !== "private") return { ok: false, desc: "فقط چت خصوصی ادمین مجاز است؛ گروه و کانال قبول نمی‌شود." };
+  const id = String(chat.id ?? "");
+  if (!/^[1-9]\d{2,19}$/.test(id)) return { ok: false, desc: "شناسه‌ی این چت خصوصی معتبر نیست." };
+  if (input.startsWith("@")) {
+    const want = input.slice(1).toLowerCase();
+    if (String(chat.username ?? "").toLowerCase() !== want) return { ok: false, desc: "نام کاربری با چت خصوصی برگشتی از تلگرام مطابقت ندارد." };
+  }
+  return { ok: true, desc: "ok", chatId: id };
 }
 
 export async function sendBackupFile(file: string, caption: string): Promise<TgResult> {

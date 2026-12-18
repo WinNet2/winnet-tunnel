@@ -42,6 +42,9 @@ A web panel for managing Xray reverse tunnels on Linux servers. The panel and us
 - scrypt password hashing, HttpOnly cookies and login throttling
  - TOTP two-factor login, multiple admins, session list/revoke and logout from other devices
 - Password, port, path and certificate can be changed from the **Account** page
+- Bilingual Persian/English UI (RTL/LTR) with the language choice stored in the database
+- Installable web app (PWA) with a mobile bottom bar and safe-area support
+- Stable protocol latency evaluation: 1 warm-up + 3 samples, median; switching after 3 confirming rounds
 
 ## Architecture
 

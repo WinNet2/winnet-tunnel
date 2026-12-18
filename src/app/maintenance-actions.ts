@@ -4,19 +4,17 @@ import { assertAdmin } from "@/lib/auth";
 import { encryptSecret } from "@/lib/secrets";
 import { deleteBackup, getRestoreJob, isBackupFileName, listBackups, runBackup, startRestoreJob, type RestoreJob } from "@/lib/backup";
 import { getBackupCfg, getRetentionCfg, getSched, getTg, saveBackupCfg, saveRetentionCfg, saveTg } from "@/lib/maintenance";
-import { sendTest } from "@/lib/telegram";
+import { resolvePrivateAdminChat, sendTest } from "@/lib/telegram";
 import { getNotif, saveNotif } from "@/lib/notif";
 import type { NotifPrefs } from "@/lib/notif-types";
 import { getTimezone, runLogCleanup } from "@/lib/scheduler";
 import { addEvent, setSetting } from "@/lib/store";
 import {
   EVERY,
-  LEVELS,
   clampInt,
   isValidTimeZone,
   type BackupCfg,
   type Every,
-  type Level,
   type MaintData,
   type RetentionCfg,
   type TimezoneCfg,
@@ -39,7 +37,7 @@ export async function getMaintenanceAction(): Promise<Res<MaintData>> {
   return {
     ok: true,
     data: {
-      tg: { enabled: tg.enabled, hasToken: !!tg.tokenEnc, chatId: tg.chatId, proxy: tg.proxy, levels: tg.levels },
+      tg: { enabled: tg.enabled, hasToken: !!tg.tokenEnc, chatId: tg.chatId, proxy: tg.proxy },
       backup,
       retention,
       backups: listBackups(),
@@ -72,7 +70,6 @@ export async function saveTelegramAction(input: {
   token: string;
   chatId: string;
   proxy: string;
-  levels: Level[];
 }): Promise<Res> {
   await assertAdmin();
   const cur = await getTg();
@@ -84,17 +81,25 @@ export async function saveTelegramAction(input: {
     tokenEnc = encryptSecret(token);
   }
 
-  const chatId = String(input.chatId ?? "").trim();
-  if (chatId && !/^(-?\d{3,20}|@[A-Za-z0-9_]{4,})$/.test(chatId)) return fail("Chat ID معتبر نیست.");
-
   const proxy = String(input.proxy ?? "").trim();
   if (proxy && !/^(socks5h?|socks4a?|https?):\/\/[^\s]+$/i.test(proxy))
     return fail("فرمت پروکسی معتبر نیست. مثال: socks5://127.0.0.1:1080");
 
-  const levels = LEVELS.filter((l) => (input.levels ?? []).includes(l));
-  if (input.enabled && (!tokenEnc || !chatId)) return fail("برای فعال‌سازی بات، توکن و Chat ID لازم است.");
+  let chatId = String(input.chatId ?? "").trim();
+  if (chatId) {
+    const numeric = /^[1-9]\d{2,19}$/.test(chatId);
+    const username = /^@[A-Za-z][A-Za-z0-9_]{3,31}$/.test(chatId);
+    if (!numeric && !username)
+      return fail("فقط آیدی عددی ادمین (مثل 123456789) یا نام کاربری با @ (مثل @myuser) مجاز است؛ گروه، کانال و آیدی منفی قبول نمی‌شود.");
+    if (!tokenEnc) return fail("برای بررسی آیدی ادمین، ابتدا توکن ربات را وارد کنید.");
+    // از خود تلگرام getChat می‌گیریم تا مطمئن شویم چت خصوصی همان ادمین است، نه گروه/کانال.
+    const verified = await resolvePrivateAdminChat(chatId, { tokenEnc, proxy });
+    if (!verified.ok) return fail("تأیید آیدی ادمین ناموفق بود: " + verified.desc);
+    chatId = verified.chatId ?? chatId;
+  }
+  if (input.enabled && (!tokenEnc || !chatId)) return fail("برای فعال‌سازی بات، توکن و آیدی عددی ادمین لازم است.");
 
-  await saveTg({ enabled: !!input.enabled, tokenEnc, chatId, proxy, levels });
+  await saveTg({ enabled: !!input.enabled, tokenEnc, chatId, proxy });
   await addEvent("info", "telegram", input.enabled ? "بات تلگرام فعال شد" : "بات تلگرام غیرفعال شد");
   return { ok: true };
 }

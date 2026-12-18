@@ -15,7 +15,6 @@ export interface TgSettings {
   tokenEnc: string;
   chatId: string;
   proxy: string;
-  levels: Level[];
 }
 
 export interface BackupCfg {
@@ -51,7 +50,6 @@ export interface TgPublic {
   hasToken: boolean;
   chatId: string;
   proxy: string;
-  levels: Level[];
 }
 
 export interface TimezoneCfg {
@@ -68,7 +66,7 @@ export interface MaintData {
   notif: NotifPrefs;
 }
 
-export const DEF_TG: TgSettings = { enabled: false, tokenEnc: "", chatId: "", proxy: "", levels: ["ok", "warn", "error"] };
+export const DEF_TG: TgSettings = { enabled: false, tokenEnc: "", chatId: "", proxy: "" };
 export const DEF_BACKUP: BackupCfg = { enabled: false, every: "daily", hour: 3, weekday: 1, keep: 7, sendTelegram: true };
 export const DEF_RETENTION: RetentionCfg = { enabled: true, every: "daily", hour: 4, weekday: 1, keepDays: 7 };
 export const DEF_TIMEZONE: TimezoneCfg = { tz: "Asia/Tehran" };

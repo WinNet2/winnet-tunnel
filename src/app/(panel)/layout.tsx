@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { requireAdmin } from "@/lib/auth";
 import { getConfig } from "@/lib/store";
 import Shell from "@/components/Shell";
+import { getUiLang } from "@/lib/ui-lang";
 
 export const dynamic = "force-dynamic";
 
@@ -13,10 +14,9 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function PanelLayout({ children }: { children: ReactNode }) {
-  const admin = await requireAdmin();
-  const cfg = await getConfig();
+  const [admin, cfg, lang] = await Promise.all([requireAdmin(), getConfig(), getUiLang()]);
   return (
-    <Shell role={cfg.role} username={admin.username} serverName={cfg.serverName}>
+    <Shell role={cfg.role} username={admin.username} serverName={cfg.serverName} lang={lang}>
       {children}
     </Shell>
   );

@@ -1,7 +1,8 @@
 import { addEvent, getConfig, listBridges, type BridgeRow } from "./store";
+import { getTunnelUse } from "./monitor";
 import { isLive } from "./system";
 import { dropSuggestions, publishSuggestion } from "./tgbot";
-import { CHALLENGE_HINT, probeEndpoint } from "./netmon";
+import { CHALLENGE_HINT, probeProtoEndpoint } from "./netmon";
 import { activeProtos, bridgeProtos, bridgeProviders, sniOf } from "./xray";
 import { PROTO_LABEL, type Cdn, type Proto } from "./types";
 import {
@@ -68,76 +69,89 @@ function pickCdn(b: BridgeRow, mon: BridgeMonCfg): Cdn | null {
 async function protoDecide(b: BridgeRow, protos: Proto[], mon: BridgeMonCfg) {
   const rt = rtOf(b.id);
   const tag = `بریج «${b.name}»: `;
-  const current = mon.protoActive && protos.includes(mon.protoActive) ? mon.protoActive : protos[0];
-  const cur = rt.proto.get(current);
-  const curLat = cur?.ok === true && cur.latencyMs !== null ? cur.latencyMs : null;
-  const curTxt = curLat === null ? "قطع" : `${curLat} ms`;
-
+  const st = (p: Proto) => rt.proto.get(p);
+  // فقط پروتکل‌هایی که این راند ۳ نمونه‌ی موفق و میانه دارند «سالم» حساب می‌شوند.
   const healthy = protos
     .filter((p) => {
-      const s = rt.proto.get(p);
-      return s?.ok === true && s.fails === 0 && s.latencyMs !== null;
+      const x = st(p);
+      return x?.ok === true && x.fails === 0 && x.latencyMs !== null && (x.samples ?? 0) >= 3;
     })
-    .sort((x, y) => rt.proto.get(x)!.latencyMs! - rt.proto.get(y)!.latencyMs!);
+    .sort((x, y) => st(x)!.latencyMs! - st(y)!.latencyMs!);
+
+  // مبنای «فعلی»: اول protoActive؛ اگر ست نشده، از ترافیک واقعی همین چند دقیقه.
+  // وقتی چند پروتکل با هم ترافیک دارند، سریع‌ترین سالمِ در حال استفاده مبناست.
+  const active = mon.protoActive && protos.includes(mon.protoActive) ? mon.protoActive : null;
+  const used = getTunnelUse().filter((p) => protos.includes(p));
+  let current: Proto | null = active;
+  if (!current && used.length) {
+    current = healthy.find((p) => used.includes(p)) ?? used[0];
+  }
+
+  const cur = current ? st(current) : undefined;
+  const curLat = cur?.ok === true && cur.latencyMs !== null ? cur.latencyMs : null;
+  const curTxt = current === null ? "نامشخص" : curLat === null ? "قطع" : `${curLat} ms (میانه‌ی ۳ نمونه)`;
   const best = healthy[0];
   if (!best) {
     rt.protoPending = null;
-    rt.protoNote = "هیچ پروتکل سالمی برای مقایسه وجود ندارد.";
+    rt.protoNote = "هیچ پروتکل سالمی با ۳ نمونه‌ی موفق برای مقایسه وجود ندارد.";
     await dropSuggestions("proto", b.id);
     return;
   }
-  const bestLat = rt.proto.get(best)!.latencyMs!;
-  const better = best !== current && (curLat === null || (bestLat < curLat * BETTER && curLat - bestLat >= MIN_GAIN_MS));
+  const bestLat = st(best)!.latencyMs!;
+  const curDead = current !== null && curLat === null;
+  const better = best !== current && (current === null || curLat === null || (bestLat < curLat * BETTER && curLat - bestLat >= MIN_GAIN_MS));
 
   if (!better) {
     rt.protoPending = null;
     rt.protoNote =
       best === current
-        ? `${SHORT[current]} (${curTxt}) همین الان بهترین گزینه است.`
-        : `${SHORT[current]} (${curTxt}) نگه داشته شد؛ ${SHORT[best]} (${bestLat} ms) به‌اندازه‌ی کافی بهتر نیست (حداقل ۲۰٪ و ${MIN_GAIN_MS} ms).`;
+        ? `${SHORT[current]} (میانه‌ی ۳ نمونه: ${curTxt}) همین الان بهترین گزینه است.`
+        : `${current ? SHORT[current] : "پروتکل فعلی"} (${curTxt}) نگه داشته شد؛ ${SHORT[best]} (${bestLat} ms) به‌اندازه‌ی کافی بهتر نیست (حداقل ۲۰٪ و ${MIN_GAIN_MS} ms).`;
     await dropSuggestions("proto", b.id);
     if (mon.protoSuggest) await saveBridgeMon(b.id, { protoSuggest: null });
     return;
   }
 
+  // شمارنده‌ی «راند» به کاندید گره نخورده: اگر best بین راندها عوض شود، شمارنده صفر نمی‌شود.
+  // فقط وقتی هیچ کاندیدی شرط را ندارد (بالاتر) صفر می‌شود.
+  const rounds = (rt.protoPending?.rounds ?? 0) + 1;
+  rt.protoPending = { cand: best, rounds };
+  const need = curDead ? 1 : CONFIRM_N;
+  const curLabel = current ? SHORT[current] : "پروتکل فعلی";
+
+  if (rounds < need) {
+    rt.protoNote = `${SHORT[best]} (میانه‌ی ۳ نمونه: ${bestLat} ms) بهتر از ${curLabel} (${curTxt}) است؛ تأیید ${rounds} از ${need} راند.`;
+    await dropSuggestions("proto", b.id);
+    return;
+  }
+
   if (!mon.protoAuto) {
-    rt.protoNote = `${SHORT[best]} (${bestLat} ms) بهتر از ${SHORT[current]} (${curTxt}) است؛ منتظر تأیید شما.`;
+    rt.protoNote = `${SHORT[best]} (میانه‌ی ۳ نمونه: ${bestLat} ms) در ${rounds} راند پیاپی بهتر از ${curLabel} (${curTxt}) بود؛ منتظر تأیید شما.`;
     if (mon.protoSuggest !== best) await saveBridgeMon(b.id, { protoSuggest: best });
     await publishSuggestion({
       kind: "proto",
       target: `${b.id}:${best}`,
       title: `پیشنهاد سوئیچ پروتکل · ${b.name}`,
-      body: `${PROTO_LABEL[best]} (${bestLat} ms) از ${PROTO_LABEL[current]} (${curTxt}) بهتر است.`,
+      body: `${PROTO_LABEL[best]} (میانه‌ی ۳ نمونه: ${bestLat} ms) از ${PROTO_LABEL[current ?? best]} (${curTxt}) بهتر است.`,
     });
-    rt.protoPending = null;
     return;
   }
 
-  // سوئیچ خودکار: بعد از چند تست پشت‌سرهم، بدون پرسیدن
+  // سوئیچ خودکار: بعد از ۳ راند تأییدشده؛ اگر پروتکل فعلی قطع باشد یک راند کافی است.
   await dropSuggestions("proto", b.id);
-  const p = rt.protoPending;
-  const n = p && p.cand === best ? p.n + 1 : 1;
-  rt.protoPending = { cand: best, n };
-  const fullDown = curLat === null;
-  const need = fullDown ? 1 : CONFIRM_N;
-  if (n < need) {
-    rt.protoNote = `${SHORT[best]} (${bestLat} ms) بهتر از ${SHORT[current]} (${curTxt}) است؛ تأیید ${n} از ${need}.`;
-    return;
-  }
-
-  if (!fullDown && Date.now() - (LAST.get(b.id) ?? 0) < SWITCH_COOLDOWN) {
-    rt.protoNote = `${SHORT[best]} (${bestLat} ms) بهتر از ${SHORT[current]} (${curTxt}) است؛ تا ۱۰ دقیقه بعد از آخرین سوئیچ صبر می‌شود مگر قطع کامل پروتکل.`;
+  if (!curDead && Date.now() - (LAST.get(b.id) ?? 0) < SWITCH_COOLDOWN) {
+    rt.protoNote = `${SHORT[best]} (${bestLat} ms) در ${rounds} راند پیاپی بهتر است؛ تا ۱۰ دقیقه بعد از آخرین سوئیچ صبر می‌شود مگر قطع کامل پروتکل.`;
     return;
   }
 
   rt.protoPending = null;
   LAST.set(b.id, Date.now());
   await saveBridgeMon(b.id, { protoActive: best, protoSuggest: null });
-  rt.protoNote = `به‌صورت خودکار از ${SHORT[current]} به ${SHORT[best]} (${bestLat} ms) سوئیچ شد.`;
+  rt.protoNote = `پس از ${rounds} راند تأییدشده، به‌صورت خودکار از ${curLabel} به ${SHORT[best]} (میانه‌ی ۳ نمونه: ${bestLat} ms) سوئیچ شد.`;
   await addEvent(
     "ok",
     "proto",
-    tag + `بر اساس آخرین ارزیابی، ${SHORT[best]} (${bestLat} ms) از ${SHORT[current]} (${curLat !== null ? `${curLat} ms` : "قطع"}) بهتر بود؛ پروتکل تانل به ${PROTO_LABEL[best]} سوئیچ شد`,
+    tag + `بر اساس میانه‌ی ۳ نمونه در ${rounds} راند پیاپی، ${SHORT[best]} (${bestLat} ms) از ${curLabel} (${curTxt}) بهتر بود؛ پروتکل تانل به ${PROTO_LABEL[best]} سوئیچ شد`,
   );
 }
 
@@ -161,7 +175,7 @@ async function protoTickBridge(b: BridgeRow) {
   await Promise.all(
     protos.map(async (p) => {
       const { port, path } = b.cdn.protocols[p];
-      const r = await probeEndpoint(b.cdn.providers[cdn], p, port, path);
+      const r = await probeProtoEndpoint(b.cdn.providers[cdn], p, port, path);
       const prev = rt.proto.get(p);
 
       if (r.blocked) {
@@ -172,6 +186,7 @@ async function protoTickBridge(b: BridgeRow) {
           blocked: true,
           code: r.code,
           latencyMs: null,
+          samples: 0,
           fails: prev?.fails ?? 0,
           oks: prev?.oks ?? 0,
           checkedAt: Date.now(),
@@ -181,7 +196,7 @@ async function protoTickBridge(b: BridgeRow) {
 
       const fails = r.ok ? 0 : (prev?.fails ?? 0) + 1;
       const oks = r.ok ? (prev?.oks ?? 0) + 1 : 0;
-      rt.proto.set(p, { proto: p, cdn, ok: r.ok, blocked: false, code: r.code, latencyMs: r.ms, fails, oks, checkedAt: Date.now() });
+      rt.proto.set(p, { proto: p, cdn, ok: r.ok, blocked: false, code: r.code, latencyMs: r.ms, samples: r.samples ?? 0, fails, oks, checkedAt: Date.now() });
       if (prev?.ok === true && fails === 3) void addEvent("warn", "proto", `بریج «${b.name}»: پروتکل ${PROTO_LABEL[p]} قطع شد (کد ${r.code || "timeout"})`);
       if (prev && prev.ok === false && r.ok && prev.fails >= 3) void addEvent("ok", "proto", `بریج «${b.name}»: پروتکل ${PROTO_LABEL[p]} برگشت`);
     }),

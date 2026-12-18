@@ -1,5 +1,5 @@
 "use client";
-
+import { i18nT } from "@/lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getOutboundsAction, type OutboundsData } from "@/app/routing-actions";
 import { pingExitsAction, type PingRow } from "@/app/exit-actions";
@@ -7,149 +7,128 @@ import { Empty, Icon, PageHeader, Spinner, useUI } from "@/components/ui";
 import Pager, { SlidePage } from "@/components/Pager";
 import type { PingMode } from "@/lib/routing";
 import WarpMasqueModal from "./WarpMasqueModal";
-
 const PER_PAGE = 8;
-
-const PING_OPTIONS: { mode: PingMode; label: string }[] = [
-  { mode: "tcp", label: "TCP" },
-  { mode: "http", label: "HTTP" },
-  { mode: "real", label: "Real" },
+const PING_OPTIONS: {
+    mode: PingMode;
+    label: string;
+}[] = [
+    { mode: "tcp", label: "TCP" },
+    { mode: "http", label: "HTTP" },
+    { mode: "real", label: "Real" },
 ];
-
 const CARD_GRID = "grid grid-cols-[minmax(0,1fr)_4.5rem_8.5rem_5.5rem] items-center gap-2";
-
 export default function OutboundsView() {
-  const { toast } = useUI();
-  const [d, setD] = useState<OutboundsData | null>(null);
-  const [mode, setMode] = useState<PingMode>("real");
-  const [rows, setRows] = useState<PingRow[] | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [page, setPage] = useState(0);
-  const [warpOpen, setWarpOpen] = useState(false);
-  const inFlight = useRef(false);
-
-  const sortedRows = useMemo(() => {
-    if (!rows) return null;
-    return [...rows].sort((a, b) => {
-      const pa = a.ms ?? Number.POSITIVE_INFINITY;
-      const pb = b.ms ?? Number.POSITIVE_INFINITY;
-      return pa - pb;
-    });
-  }, [rows]);
-
-  const load = useCallback(async () => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    try {
-      const r = await getOutboundsAction();
-      if (r.ok && r.data) setD(r.data);
-    } finally {
-      inFlight.current = false;
+    const { toast } = useUI();
+    const [d, setD] = useState<OutboundsData | null>(null);
+    const [mode, setMode] = useState<PingMode>("real");
+    const [rows, setRows] = useState<PingRow[] | null>(null);
+    const [busy, setBusy] = useState(false);
+    const [page, setPage] = useState(0);
+    const [warpOpen, setWarpOpen] = useState(false);
+    const inFlight = useRef(false);
+    const sortedRows = useMemo(() => {
+        if (!rows)
+            return null;
+        return [...rows].sort((a, b) => {
+            const pa = a.ms ?? Number.POSITIVE_INFINITY;
+            const pb = b.ms ?? Number.POSITIVE_INFINITY;
+            return pa - pb;
+        });
+    }, [rows]);
+    const load = useCallback(async () => {
+        if (inFlight.current)
+            return;
+        inFlight.current = true;
+        try {
+            const r = await getOutboundsAction();
+            if (r.ok && r.data)
+                setD(r.data);
+        }
+        finally {
+            inFlight.current = false;
+        }
+    }, []);
+    useEffect(() => {
+        void load();
+        const t = setInterval(load, 15000);
+        return () => clearInterval(t);
+    }, [load]);
+    async function ping() {
+        setBusy(true);
+        try {
+            const r = await pingExitsAction(mode);
+            if (r.ok && r.data)
+                setRows(r.data);
+            else
+                toast("error", r.error ?? i18nT("\u062A\u0633\u062A \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F."));
+        }
+        catch {
+            toast("error", i18nT("\u0627\u0631\u062A\u0628\u0627\u0637 \u0628\u0627 \u0633\u0631\u0648\u0631 \u0628\u0631\u0642\u0631\u0627\u0631 \u0646\u0634\u062F."));
+        }
+        finally {
+            setBusy(false);
+        }
     }
-  }, []);
-
-  useEffect(() => {
-    void load();
-    const t = setInterval(load, 15000);
-    return () => clearInterval(t);
-  }, [load]);
-
-  async function ping() {
-    setBusy(true);
-    try {
-      const r = await pingExitsAction(mode);
-      if (r.ok && r.data) setRows(r.data);
-      else toast("error", r.error ?? "تست ناموفق بود.");
-    } catch {
-      toast("error", "ارتباط با سرور برقرار نشد.");
-    } finally {
-      setBusy(false);
+    if (!d)
+        return <div className="skeleton h-40"/>;
+    if (d.role !== "kharej") {
+        return (<div>
+        <PageHeader title="Outbounds"/>
+        <Empty icon="link" title={i18nT("\u0627\u06CC\u0646 \u0628\u062E\u0634 \u0641\u0642\u0637 \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u062E\u0627\u0631\u062C (\u0628\u0631\u06CC\u062C) \u0627\u0633\u062A")}/>
+      </div>);
     }
-  }
-
-  if (!d) return <div className="skeleton h-40" />;
-
-  if (d.role !== "kharej") {
-    return (
-      <div>
-        <PageHeader title="Outbounds" />
-        <Empty icon="link" title="این بخش فقط روی سرور خارج (بریج) است" />
-      </div>
-    );
-  }
-
-  const pages = Math.max(1, Math.ceil(d.bridgeOutbounds.length / PER_PAGE));
-  const cur = Math.min(page, pages - 1);
-  const items = d.bridgeOutbounds.slice(cur * PER_PAGE, cur * PER_PAGE + PER_PAGE);
-
-  return (
-    <div>
-      <PageHeader title="Outbounds" subtitle="خروجی‌های این بریج. در صفحه Routing می‌توانید ترافیک هر اینباند را به یکی از این‌ها بفرستید." />
+    const pages = Math.max(1, Math.ceil(d.bridgeOutbounds.length / PER_PAGE));
+    const cur = Math.min(page, pages - 1);
+    const items = d.bridgeOutbounds.slice(cur * PER_PAGE, cur * PER_PAGE + PER_PAGE);
+    return (<div>
+      <PageHeader title="Outbounds" subtitle={i18nT("\u062E\u0631\u0648\u062C\u06CC\u200C\u0647\u0627\u06CC \u0627\u06CC\u0646 \u0628\u0631\u06CC\u062C. \u062F\u0631 \u0635\u0641\u062D\u0647 Routing \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC\u062F \u062A\u0631\u0627\u0641\u06CC\u06A9 \u0647\u0631 \u0627\u06CC\u0646\u0628\u0627\u0646\u062F \u0631\u0627 \u0628\u0647 \u06CC\u06A9\u06CC \u0627\u0632 \u0627\u06CC\u0646\u200C\u0647\u0627 \u0628\u0641\u0631\u0633\u062A\u06CC\u062F.")}/>
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs text-slate-500">خروجی‌های بریج — شامل WARP over MASQUE</span>
+        <span className="text-xs text-slate-500">{i18nT("\u062E\u0631\u0648\u062C\u06CC\u200C\u0647\u0627\u06CC \u0628\u0631\u06CC\u062C \u2014 \u0634\u0627\u0645\u0644 WARP over MASQUE")}</span>
         <button className="btn btn-primary btn-sm" onClick={() => setWarpOpen(true)}>
-          <Icon name="bolt" size={15} /> WARP over MASQUE
+          <Icon name="bolt" size={15}/> WARP over MASQUE
         </button>
       </div>
 
       <section className="glass p-4 sm:p-5">
-        {items.length === 0 ? (
-          <p className="text-sm text-slate-500">خروجی‌ای وجود ندارد.</p>
-        ) : (
-          <>
+        {items.length === 0 ? (<p className="text-sm text-slate-500">{i18nT("\u062E\u0631\u0648\u062C\u06CC\u200C\u0627\u06CC \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F.")}</p>) : (<>
             <SlidePage k={cur}>
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                {items.map((o) => (
-                  <div key={o.tag} className="flex flex-col gap-1.5 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
+                {items.map((o) => (<div key={o.tag} className="flex flex-col gap-1.5 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="flex min-w-0 items-center gap-1.5 text-sm font-semibold">
-                        <Icon name="link" size={14} className="shrink-0 text-cyan-300" />
+                        <Icon name="link" size={14} className="shrink-0 text-cyan-300"/>
                         <span className="truncate">{o.label}</span>
                       </span>
-                      <span className={`badge shrink-0 text-[0.7rem] ${o.enabled ? "badge-ok" : "badge-mute"}`}>{o.enabled ? "فعال" : "خاموش"}</span>
+                      <span className={`badge shrink-0 text-[0.7rem] ${o.enabled ? "badge-ok" : "badge-mute"}`}>{o.enabled ? i18nT("\u0641\u0639\u0627\u0644") : i18nT("\u062E\u0627\u0645\u0648\u0634")}</span>
                     </div>
                     <span className="ltr truncate text-[0.7rem] text-slate-500" dir="ltr">{o.tag}</span>
                     <span className="ltr truncate text-[0.7rem] text-slate-400" dir="ltr">{o.detail}</span>
-                  </div>
-                ))}
+                  </div>))}
               </div>
             </SlidePage>
-            <Pager page={cur + 1} pages={pages} onChange={(p) => setPage(p - 1)} />
-          </>
-        )}
+            <Pager page={cur + 1} pages={pages} onChange={(p) => setPage(p - 1)}/>
+          </>)}
       </section>
 
       <section className="glass mt-4 p-4 sm:p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="text-sm font-bold">تست پینگ خروجی‌ها</div>
+          <div className="text-sm font-bold">{i18nT("\u062A\u0633\u062A \u067E\u06CC\u0646\u06AF \u062E\u0631\u0648\u062C\u06CC\u200C\u0647\u0627")}</div>
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex rounded-lg border border-white/10 bg-white/[0.02] p-0.5 text-xs">
-              {PING_OPTIONS.map((o) => (
-                <button
-                  key={o.mode}
-                  type="button"
-                  onClick={() => setMode(o.mode)}
-                  className={`rounded-md px-2.5 py-1 transition ${mode === o.mode ? "bg-gradient-to-l from-cyan-400/25 to-indigo-400/25 font-bold text-white" : "text-slate-400 hover:text-slate-200"}`}
-                >
+              {PING_OPTIONS.map((o) => (<button key={o.mode} type="button" onClick={() => setMode(o.mode)} className={`rounded-md px-2.5 py-1 transition ${mode === o.mode ? "bg-gradient-to-l from-cyan-400/25 to-indigo-400/25 font-bold text-white" : "text-slate-400 hover:text-slate-200"}`}>
                   {o.label}
-                </button>
-              ))}
+                </button>))}
             </div>
             <button className="btn btn-primary btn-sm" disabled={busy} onClick={ping}>
-              {busy ? <Spinner size={12} /> : <Icon name="bolt" size={13} />} شروع تست
-            </button>
+              {busy ? <Spinner size={12}/> : <Icon name="bolt" size={13}/>}{" " + i18nT("\u0634\u0631\u0648\u0639 \u062A\u0633\u062A") + " "}</button>
           </div>
         </div>
 
-        {sortedRows === null ? (
-          <p className="text-xs text-slate-500">یک حالت را انتخاب و تست را شروع کنید.</p>
-        ) : (
-          <>
-            <p className="mb-2 text-[0.65rem] text-slate-500">نتایج بر اساس کمترین پینگ مرتب شده‌اند</p>
+        {sortedRows === null ? (<p className="text-xs text-slate-500">{i18nT("\u06CC\u06A9 \u062D\u0627\u0644\u062A \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u0648 \u062A\u0633\u062A \u0631\u0627 \u0634\u0631\u0648\u0639 \u06A9\u0646\u06CC\u062F.")}</p>) : (<>
+            <p className="mb-2 text-[0.65rem] text-slate-500">{i18nT("\u0646\u062A\u0627\u06CC\u062C \u0628\u0631 \u0627\u0633\u0627\u0633 \u06A9\u0645\u062A\u0631\u06CC\u0646 \u067E\u06CC\u0646\u06AF \u0645\u0631\u062A\u0628 \u0634\u062F\u0647\u200C\u0627\u0646\u062F")}</p>
             <div className="grid gap-1.5 sm:grid-cols-2">
-              {sortedRows.map((r) => (
-                <div key={r.id} className={`${CARD_GRID} rounded-lg border border-white/[0.07] bg-white/[0.02] px-3 py-2`}>
+              {sortedRows.map((r) => (<div key={r.id} className={`${CARD_GRID} rounded-lg border border-white/[0.07] bg-white/[0.02] px-3 py-2`}>
                   <span className="min-w-0 truncate text-xs font-semibold">{r.name}</span>
 
                   <span className="text-center text-[0.7rem] tabular-nums" dir="ltr">
@@ -161,21 +140,14 @@ export default function OutboundsView() {
                   </span>
 
                   <span className="flex justify-end">
-                    {r.ok ? (
-                      <span className="badge badge-ok text-[0.65rem]">موفق</span>
-                    ) : (
-                      <span className="badge badge-bad max-w-full truncate text-[0.65rem]" title={r.error ?? "ناموفق"}>
-                        {r.error ?? "ناموفق"}
-                      </span>
-                    )}
+                    {r.ok ? (<span className="badge badge-ok text-[0.65rem]">{i18nT("\u0645\u0648\u0641\u0642")}</span>) : (<span className="badge badge-bad max-w-full truncate text-[0.65rem]" title={r.error ?? i18nT("\u0646\u0627\u0645\u0648\u0641\u0642")}>
+                        {r.error ?? i18nT("\u0646\u0627\u0645\u0648\u0641\u0642")}
+                      </span>)}
                   </span>
-                </div>
-              ))}
+                </div>))}
             </div>
-          </>
-        )}
+          </>)}
       </section>
-      <WarpMasqueModal open={warpOpen} onClose={() => setWarpOpen(false)} onChanged={() => void load()} />
-    </div>
-  );
+      <WarpMasqueModal open={warpOpen} onClose={() => setWarpOpen(false)} onChanged={() => void load()}/>
+    </div>);
 }

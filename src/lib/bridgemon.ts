@@ -29,6 +29,8 @@ export interface ProtoState {
   blocked: boolean;
   code: number;
   latencyMs: number | null;
+  /** تعداد نمونه‌های موفق میانه (۳ در روش پایدار) */
+  samples?: number;
   fails: number;
   oks: number;
   checkedAt: number;
@@ -39,7 +41,7 @@ export interface BridgeRt {
   proto: Map<Proto, ProtoState>;
   cdnNote: string;
   protoNote: string;
-  protoPending: { cand: Proto; n: number } | null;
+  protoPending: { cand: Proto; rounds: number } | null;
   lastCdnSwitch: number;
   lastProtoSwitch: number;
 }

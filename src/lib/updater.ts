@@ -279,7 +279,7 @@ function setStep(job: UpdateJob, key: string, status: StepStatus, detail?: strin
   const s = job.steps.find((x) => x.key === key);
   if (s) {
     s.status = status;
-    if (detail !== undefined) s.detail = detail.slice(0, 400);
+    if (detail !== undefined) s.detail = detail.slice(0, 2000);
   }
 }
 
@@ -288,7 +288,7 @@ async function saveJob(job: UpdateJob) {
 }
 
 function errText(e: unknown): string {
-  return (e instanceof Error ? e.message : String(e)).slice(0, 500);
+  return (e instanceof Error ? e.message : String(e)).slice(0, 2500);
 }
 
 async function runStep(job: UpdateJob, key: string, fn: () => Promise<string | void>): Promise<boolean> {
@@ -311,11 +311,16 @@ async function runStep(job: UpdateJob, key: string, fn: () => Promise<string | v
   }
 }
 
-async function must(cmd: string, timeout: number, label: string): Promise<string> {
+async function must(cmd: string, timeout: number, label: string, logFile?: string): Promise<string> {
   const r = await sh(cmd, timeout);
   if (r.code !== 0) {
-    const out = (r.stdout + r.stderr).trim().split("\n").slice(-4).join(" | ");
-    throw new Error(`${label}: ${out.slice(0, 350) || `exit ${r.code}`}`);
+    let out = (r.stdout + r.stderr).trim();
+    if (logFile && fs.existsSync(logFile)) {
+      // فرمان‌های npm خروجی را در فایل لاگ می‌نویسند؛ خط آخر لاگ دقیقاً علت خطا را می‌گوید.
+      const tail = fs.readFileSync(logFile, "utf8").trim().split("\n").slice(-25).join("\n");
+      if (tail) out = (out ? out + "\n" : "") + tail;
+    }
+    throw new Error(`${label} (exit ${r.code}):\n${out.slice(-1800) || "خروجی خطایی ثبت نشد"}`);
   }
   return r.stdout;
 }
@@ -430,10 +435,13 @@ async function runPanelUpdate(job: UpdateJob): Promise<void> {
       return;
     }
     const deps = await runStep(job, "deps", async () => {
+      // سرویس پنل با NODE_ENV=production اجرا می‌شود؛ بدون --include=dev و unset کردن آن،
+      // npm وابستگی‌های بیلد (typescript/tailwind/eslint) را نصب نمی‌کند و بیلد با «next: not found» می‌شکند.
       const r = await must(
-        `cd ${JSON.stringify(app)} && (npm ci --no-audit --no-fund >/tmp/winnet-update-npm.log 2>&1 || npm install --no-audit --no-fund >/tmp/winnet-update-npm.log 2>&1)`,
+        `cd ${JSON.stringify(app)} && (env -u NODE_ENV npm ci --include=dev --no-audit --no-fund >/tmp/winnet-update-npm.log 2>&1 || env -u NODE_ENV npm install --include=dev --no-audit --no-fund >/tmp/winnet-update-npm.log 2>&1)`,
         300000,
         "نصب وابستگی‌ها",
+        "/tmp/winnet-update-npm.log",
       );
       void r;
       return "وابستگی‌ها نصب شد";
@@ -443,7 +451,7 @@ async function runPanelUpdate(job: UpdateJob): Promise<void> {
       return;
     }
     const built = await runStep(job, "build", async () => {
-      await must(`cd ${JSON.stringify(app)} && npm run build >/tmp/winnet-update-build.log 2>&1`, 420000, "بیلد پنل");
+      await must(`cd ${JSON.stringify(app)} && env -u NODE_ENV npm run build >/tmp/winnet-update-build.log 2>&1`, 420000, "بیلد پنل", "/tmp/winnet-update-build.log");
       return "بیلد با موفقیت انجام شد";
     });
     if (!built) {

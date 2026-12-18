@@ -111,9 +111,18 @@ async function handle(u: TgUpdate, chatId: string) {
   if (!cb) return;
 
   const m = /^(ap|rj):([a-f0-9]{8})$/.exec(cb.data ?? "");
-  const from = String(cb.message?.chat.id ?? "");
-  const chatOk = chatId.startsWith("@") ? !!cb.message : from === chatId;
-  if (!m || !chatOk) {
+  const chat = cb.message?.chat;
+  const wanted = chatId.trim();
+  // فقط چت خصوصی ادمین: نه گروه، نه کانال، نه یک کاربر دیگر.
+  const privateAdmin =
+    !!chat &&
+    chat.type === "private" &&
+    cb.from !== undefined &&
+    String(cb.from.id) === String(chat.id) &&
+    (wanted.startsWith("@")
+      ? String(chat.username ?? "").toLowerCase() === wanted.slice(1).toLowerCase()
+      : String(chat.id) === wanted);
+  if (!m || !privateAdmin) {
     await answerCallback(cb.id, "درخواست نامعتبر است.");
     return;
   }
