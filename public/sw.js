@@ -1,7 +1,16 @@
-// WinNet Tunnel service worker: static-asset cache only. Admin HTML/API is always network-only.
-const CACHE = "winnet-static-v1";
+// WinNet Tunnel service worker: same-origin static assets only.
+// Network-first prevents an old build chunk/CSS surviving a panel update;
+// cached copies remain as an offline fallback. Dynamic pages/API stay online-only.
+const CACHE = "winnet-static-v2";
+
 self.addEventListener("install", () => self.skipWaiting());
-self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+self.addEventListener("activate", (event) => {
+  event.waitUntil((async () => {
+    for (const key of await caches.keys()) if (key !== CACHE) await caches.delete(key);
+    await self.clients.claim();
+  })());
+});
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
@@ -12,10 +21,14 @@ self.addEventListener("fetch", (event) => {
   if (!cacheable) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
-    const hit = await cache.match(request);
-    if (hit) return hit;
-    const res = await fetch(request);
-    if (res.ok) await cache.put(request, res.clone());
-    return res;
+    try {
+      const res = await fetch(request);
+      if (res.ok) await cache.put(request, res.clone());
+      return res;
+    } catch (err) {
+      const hit = await cache.match(request);
+      if (hit) return hit;
+      throw err;
+    }
   })());
 });

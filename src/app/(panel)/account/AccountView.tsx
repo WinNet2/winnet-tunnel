@@ -39,7 +39,7 @@ export default function AccountView({ username, ssl, initialSecurity }: {
       <PageHeader title={i18nT("\u062D\u0633\u0627\u0628 \u06A9\u0627\u0631\u0628\u0631\u06CC")} subtitle={i18nT("\u0645\u062F\u06CC\u0631\u06CC\u062A \u0631\u0645\u0632 \u0639\u0628\u0648\u0631\u060C \u06AF\u0648\u0627\u0647\u06CC SSL\u060C \u067E\u0648\u0631\u062A \u0648 \u067E\u0686 \u0648\u0631\u0648\u062F \u0628\u0647 \u067E\u0646\u0644.")}/>
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="glass flex flex-col items-center p-6 text-center lg:col-span-1">
-          <div className="grid h-16 w-16 place-items-center rounded-2xl bg-gradient-to-br from-cyan-400/30 to-indigo-500/30 text-2xl font-bold uppercase">{username[0]}</div>
+          <div className="grid h-16 w-16 place-items-center rounded-2xl bg-gradient-to-br from-cyan-400/25 to-violet-500/20 text-2xl font-bold uppercase">{username[0]}</div>
           <div className="mt-3 font-bold" dir="ltr">{username}</div>
           <div className="mt-1 text-xs text-slate-500">{i18nT("\u0645\u062F\u06CC\u0631 \u067E\u0646\u0644")}</div>
         </div>

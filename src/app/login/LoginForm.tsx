@@ -1,5 +1,6 @@
 "use client";
 
+import { unstable_rethrow } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { loginAction, setupAction } from "@/app/actions";
 import { Icon, Logo, Spinner, useUI } from "@/components/ui";
@@ -105,8 +106,12 @@ export default function LoginForm({ setup, lang }: { setup: boolean; lang: UiLan
         return toast("error", r.error ?? c.failed);
       }
       toast("ok", setup ? c.created : c.welcome, 1500);
+      // Let the Server Action response finish committing its cookie and any
+      // action RSC payload before the single full navigation to the secret path.
+      await new Promise((resolve) => window.setTimeout(resolve, 80));
       window.location.replace(`${panelBase()}/`);
-    } catch {
+    } catch (e) {
+      unstable_rethrow(e);
       toast("error", c.conn);
     } finally {
       setBusy(false);

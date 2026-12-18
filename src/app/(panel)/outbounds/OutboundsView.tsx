@@ -1,5 +1,6 @@
 "use client";
 import { i18nT } from "@/lib/i18n";
+import { runtimeT } from "@/lib/i18n-runtime";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getOutboundsAction, type OutboundsData } from "@/app/routing-actions";
 import { pingExitsAction, type PingRow } from "@/app/exit-actions";
@@ -73,7 +74,7 @@ export default function OutboundsView() {
         return <div className="skeleton h-40"/>;
     if (d.role !== "kharej") {
         return (<div>
-        <PageHeader title="Outbounds"/>
+        <PageHeader title={i18nT("اوتباندها")}/>
         <Empty icon="link" title={i18nT("\u0627\u06CC\u0646 \u0628\u062E\u0634 \u0641\u0642\u0637 \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u062E\u0627\u0631\u062C (\u0628\u0631\u06CC\u062C) \u0627\u0633\u062A")}/>
       </div>);
     }
@@ -81,7 +82,7 @@ export default function OutboundsView() {
     const cur = Math.min(page, pages - 1);
     const items = d.bridgeOutbounds.slice(cur * PER_PAGE, cur * PER_PAGE + PER_PAGE);
     return (<div>
-      <PageHeader title="Outbounds" subtitle={i18nT("\u062E\u0631\u0648\u062C\u06CC\u200C\u0647\u0627\u06CC \u0627\u06CC\u0646 \u0628\u0631\u06CC\u062C. \u062F\u0631 \u0635\u0641\u062D\u0647 Routing \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC\u062F \u062A\u0631\u0627\u0641\u06CC\u06A9 \u0647\u0631 \u0627\u06CC\u0646\u0628\u0627\u0646\u062F \u0631\u0627 \u0628\u0647 \u06CC\u06A9\u06CC \u0627\u0632 \u0627\u06CC\u0646\u200C\u0647\u0627 \u0628\u0641\u0631\u0633\u062A\u06CC\u062F.")}/>
+      <PageHeader title={i18nT("اوتباندها")} subtitle={i18nT("\u062E\u0631\u0648\u062C\u06CC\u200C\u0647\u0627\u06CC \u0627\u06CC\u0646 \u0628\u0631\u06CC\u062C. \u062F\u0631 \u0635\u0641\u062D\u0647 Routing \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC\u062F \u062A\u0631\u0627\u0641\u06CC\u06A9 \u0647\u0631 \u0627\u06CC\u0646\u0628\u0627\u0646\u062F \u0631\u0627 \u0628\u0647 \u06CC\u06A9\u06CC \u0627\u0632 \u0627\u06CC\u0646\u200C\u0647\u0627 \u0628\u0641\u0631\u0633\u062A\u06CC\u062F.")}/>
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs text-slate-500">{i18nT("\u062E\u0631\u0648\u062C\u06CC\u200C\u0647\u0627\u06CC \u0628\u0631\u06CC\u062C \u2014 \u0634\u0627\u0645\u0644 WARP over MASQUE")}</span>
@@ -94,16 +95,16 @@ export default function OutboundsView() {
         {items.length === 0 ? (<p className="text-sm text-slate-500">{i18nT("\u062E\u0631\u0648\u062C\u06CC\u200C\u0627\u06CC \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F.")}</p>) : (<>
             <SlidePage k={cur}>
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                {items.map((o) => (<div key={o.tag} className="flex flex-col gap-1.5 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
+                {items.map((o) => (<div key={o.tag} className="glass-flat flex flex-col gap-1.5 p-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="flex min-w-0 items-center gap-1.5 text-sm font-semibold">
                         <Icon name="link" size={14} className="shrink-0 text-cyan-300"/>
-                        <span className="truncate">{o.label}</span>
+                        <span className="truncate">{runtimeT(o.label)}</span>
                       </span>
                       <span className={`badge shrink-0 text-[0.7rem] ${o.enabled ? "badge-ok" : "badge-mute"}`}>{o.enabled ? i18nT("\u0641\u0639\u0627\u0644") : i18nT("\u062E\u0627\u0645\u0648\u0634")}</span>
                     </div>
                     <span className="ltr truncate text-[0.7rem] text-slate-500" dir="ltr">{o.tag}</span>
-                    <span className="ltr truncate text-[0.7rem] text-slate-400" dir="ltr">{o.detail}</span>
+                    <span className="ltr truncate text-[0.7rem] text-slate-400" dir="ltr">{runtimeT(o.detail)}</span>
                   </div>))}
               </div>
             </SlidePage>
@@ -115,8 +116,8 @@ export default function OutboundsView() {
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="text-sm font-bold">{i18nT("\u062A\u0633\u062A \u067E\u06CC\u0646\u06AF \u062E\u0631\u0648\u062C\u06CC\u200C\u0647\u0627")}</div>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-lg border border-white/10 bg-white/[0.02] p-0.5 text-xs">
-              {PING_OPTIONS.map((o) => (<button key={o.mode} type="button" onClick={() => setMode(o.mode)} className={`rounded-md px-2.5 py-1 transition ${mode === o.mode ? "bg-gradient-to-l from-cyan-400/25 to-indigo-400/25 font-bold text-white" : "text-slate-400 hover:text-slate-200"}`}>
+            <div className="seg-tabs w-full text-xs">
+              {PING_OPTIONS.map((o) => (<button key={o.mode} type="button" onClick={() => setMode(o.mode)} className="seg-tab flex-1 text-center" data-on={mode === o.mode}>
                   {o.label}
                 </button>))}
             </div>

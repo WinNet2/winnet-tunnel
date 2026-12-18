@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { setServerLang } from "@/lib/i18n";
+import { i18nT, setServerLang } from "@/lib/i18n";
 import { runtimeT } from "@/lib/i18n-runtime";
 
 afterEach(() => setServerLang("fa"));
@@ -42,6 +42,29 @@ describe("runtime i18n", () => {
     );
   });
 
+  it("translates resource labels and admin copy from the UI dictionary", () => {
+    setServerLang("en");
+    expect(i18nT("منابع سیستم")).toBe("System resources");
+    expect(i18nT("وضعیت لحظه‌ای سرور")).toBe("Live server status");
+    expect(i18nT("همه‌ی مدیران پنل دسترسی کامل دارند. برای هر نفر یک حساب جدا با 2FA بسازید تا بتوانید دسترسی‌اش را جدا ببندید.")).toContain("All panel admins have full access");
+  });
+  it("translates update step titles, details and errors", () => {
+    setServerLang("en");
+    expect(runtimeT("دریافت سورس جدید از گیت‌هاب")).toBe("Download new source from GitHub");
+    expect(runtimeT("بیلد با موفقیت انجام شد")).toBe("Build completed successfully");
+    expect(runtimeT("نسخه 1.5.0")).toBe("Version 1.5.0");
+    expect(runtimeT("SHA-256 معتبر")).toBe("SHA-256 verified");
+    expect(runtimeT("کانفیگ فعلی با باینری جدید تست نشد: bad")).toBe("Current config failed with the new binary: bad");
+    expect(runtimeT("دریافت سورس (exit 1):\nboom")).toBe("Fetching source (exit 1):\nboom");
+  });
+  it("translates outbound labels and configurable thresholds", () => {
+    setServerLang("en");
+    expect(runtimeT("خروجی مستقیم همین سرور")).toBe("Direct outbound from this server");
+    expect(runtimeT("بالانسر · DE (Round robin)")).toBe("Balancer · DE (Round robin)");
+    expect(runtimeT("1.2.3.4 (میانه‌ی ۳ نمونه: 120 ms) به‌اندازه‌ی کافی از 5.6.7.8 (250 ms) سریع‌تر نیست (حداقل ۳۰٪ و ۱۵ ms).")).toContain("at least 30% and 15 ms");
+    expect(runtimeT("تغییر لازم است؛ تا ۱۵ دقیقه بعد از آخرین سوئیچ صبر می‌شود مگر قطع کامل IP.")).toContain("wait 15 minutes");
+    expect(runtimeT("همه‌ی کاندیدهای موجود موقتاً در لیست سیاه هستند")).toBe("All available candidates are temporarily blacklisted");
+  });
   it("keeps Persian untouched and falls back for unknown strings", () => {
     setServerLang("fa");
     const fa = "بریج «DE»: پروتکل با تأیید پنل به XHTTP تغییر کرد";

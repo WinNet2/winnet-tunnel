@@ -385,7 +385,7 @@ select.field {
 /* ───── toast / suggestion ───── */
 .toast-stack {
   position: fixed;
-  top: 1rem;
+  top: calc(env(safe-area-inset-top, 0px) + 4.45rem);
   left: 50%;
   z-index: 100;
   display: flex;
@@ -1552,7 +1552,6 @@ pre.code { background: #0a0a0e; border-color: rgba(255, 255, 255, 0.07); border-
   background: #0b0b0e;
   backdrop-filter: none;
 }
-.app-topbar, .app-main { margin-inline-start: 16rem; }
 .app-brand { gap: 0.65rem; padding-inline: 0.35rem; }
 .app-brand-name { font-size: 0.93rem; }
 .app-brand-sub { color: #666674; }
@@ -1650,6 +1649,20 @@ pre.code { background: #0a0a0e; border-color: rgba(255, 255, 255, 0.07); border-
 .dash-section-head::before { content: ""; width: 0.22rem; height: 0.95rem; border-radius: 999px; background: #8b7cf6; }
 .dash-section { margin-top: 2rem; }
 .dash-event-list { background: #101014; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+
+/* Collapsible <details> affordance: pointer + a visible chevron (RTL/LTR aware). */
+details > summary { cursor: pointer; list-style: none; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary::after {
+  content: "▾";
+  flex-shrink: 0;
+  margin-inline-start: 0.45rem;
+  color: #8b8b99;
+  font-size: 0.7rem;
+  line-height: 1;
+  transition: transform 0.18s ease;
+}
+details[open] > summary::after { transform: rotate(180deg); }
 
 /* Tabs */
 .seg-tabs { display: inline-flex; flex-wrap: wrap; gap: 0.15rem; padding: 0.22rem; border: 1px solid rgba(255, 255, 255, 0.07); border-radius: 0.65rem; background: #101014; }
@@ -1781,7 +1794,7 @@ pre.code { background: #0a0a0e; border-color: rgba(255, 255, 255, 0.07); border-
   .dash-resources-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
-  .notif-pop { position: fixed; top: 3.7rem; inset-inline: 0.7rem; width: auto; max-height: 72vh; }
+  .notif-pop { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 4.15rem); inset-inline: 0.7rem; width: auto; max-height: 72vh; }
   .page-head { align-items: flex-start; }
   .page-head-actions { width: 100%; }
   .dash-resources-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.85rem; }

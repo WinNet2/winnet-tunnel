@@ -116,7 +116,7 @@ export default function ServiceView() {
             <button className="btn btn-sm" onClick={load}>
               <Icon name="refresh" size={15}/>{" " + i18nT("\u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC") + " "}</button>
             {tab === "events" && (<button className="btn btn-sm btn-danger" onClick={async () => {
-                    if (!(await confirm({ title: i18nT("\u067E\u0627\u06A9 \u06A9\u0631\u062F\u0646 \u0644\u0627\u06AF\u200C\u0647\u0627\u061F"), body: i18nT("\u062A\u0627\u0631\u06CC\u062E\u0686\u0647 \u0631\u0648\u06CC\u062F\u0627\u062F\u0647\u0627 \u0648 \u067E\u0631\u0648\u0628\u200C\u0647\u0627 \u062D\u0630\u0641 \u0645\u06CC\u200C\u0634\u0648\u062F."), okText: i18nT("\u067E\u0627\u06A9 \u06A9\u0646"), danger: true })))
+                    if (!(await confirm({ title: i18nT("\u067E\u0627\u06A9 \u06A9\u0631\u062F\u0646 \u0644\u0627\u06AF\u200C\u0647\u0627\u061F"), body: i18nT("تاریخچه‌ی رویدادها و پروب‌ها و فایل‌های لاگ سرور حذف می‌شوند."), okText: i18nT("\u067E\u0627\u06A9 \u06A9\u0646"), danger: true })))
                         return;
                     notify(await clearLogsAction(), i18nT("\u067E\u0627\u06A9 \u0634\u062F"));
                     await load();

@@ -50,9 +50,9 @@ const BAL_STATUS: Record<BalView["status"], {
     none: { t: "\u0628\u062F\u0648\u0646 \u0639\u0636\u0648 \u0641\u0639\u0627\u0644", tone: "badge-mute" },
 };
 /** کارت کشویی (صفحه‌ی سایفون و Tor). */
-const CARD = "cursor-pointer rounded-xl border border-indigo-400/25 bg-indigo-500/5 transition hover:border-indigo-400/40";
+const CARD = "glass-flat cursor-pointer";
 /** کارت همیشه‌باز (داشبورد بریج). */
-const CARD_PLAIN = "rounded-xl border border-indigo-400/25 bg-indigo-500/5";
+const CARD_PLAIN = "glass-flat";
 /** چیپ عضو زیر بالانسر: متن به‌صورت یک جمله‌ی پیوسته نمایش داده می‌شود (بدون flex). */
 const MEMBER_CHIP = "rounded-md border px-2 py-0.5 text-[0.7rem] transition disabled:opacity-60";
 /** تگ انتخاب عضو در کادر اعضا (با دکمه‌ی ×). */
@@ -269,7 +269,7 @@ export default function ExitMonitor({ variant = "page" }: {
                       </div>
                     </div>
 
-                    {open && (<div className="cursor-default space-y-2 border-t border-indigo-400/15 p-3">
+                    {open && (<div className="cursor-default space-y-2 border-t border-white/[0.06] p-3">
                         <div>
                           <div className="mb-1.5 text-xs text-slate-400">{i18nT("\u0646\u0627\u0645 \u0628\u0627\u0644\u0627\u0646\u0633\u0631")}</div>
                           <input className="field h-8 w-full text-sm" maxLength={40} placeholder={i18nTV("\u0628\u0627\u0644\u0627\u0646\u0633\u0631 \u27E60\u27E7", idx + 1)} value={x.name} onChange={(e) => patch(idx, { name: e.target.value })}/>
@@ -420,7 +420,7 @@ function BalCard({ b, busy, onPick, }: {
           {i18nT(s.t)}
         </span>
       </div>
-      <div className="border-t border-indigo-400/15 p-3">
+      <div className="border-t border-white/[0.06] p-3">
         <BalInfo b={b} busy={busy} onPick={onPick}/>
       </div>
     </div>);

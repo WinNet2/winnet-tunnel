@@ -253,11 +253,11 @@ export default function ExitsView() {
         <section className="glass p-4 sm:p-5">
           <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1.4fr_1.4fr_1fr]">
             <Field label={i18nT("\u0646\u0648\u0639 \u062E\u0631\u0648\u062C\u06CC")}>
-              <div className="inline-flex h-10 w-full items-center rounded-xl border border-white/10 bg-white/[0.02] p-1 text-sm">
+              <div className="seg-tabs h-10 w-full items-center text-sm">
                 {(["psiphon", "tor"] as const).map((k) => (<button key={k} type="button" onClick={() => {
                 setKind(k);
                 setPicked([]);
-            }} className={`h-8 flex-1 rounded-[10px] transition ${kind === k ? "bg-gradient-to-l from-cyan-400/25 to-indigo-400/25 font-bold text-white" : "text-slate-400 hover:text-slate-200"}`}>
+            }} className="seg-tab h-8 flex-1 text-center" data-on={kind === k}>
                     {k === "psiphon" ? "Psiphon" : "Tor"}
                   </button>))}
               </div>

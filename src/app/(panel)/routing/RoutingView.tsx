@@ -1,5 +1,6 @@
 "use client";
 import { i18nT, i18nTV } from "@/lib/i18n";
+import { runtimeT } from "@/lib/i18n-runtime";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getRoutingAction, saveRoutingAction, type RoutingData } from "@/app/routing-actions";
 import { Empty, Icon, PageHeader, Spinner, useUI } from "@/components/ui";
@@ -74,12 +75,12 @@ export default function RoutingView() {
         return <div className="skeleton h-40"/>;
     if (d.role !== "kharej") {
         return (<div>
-        <PageHeader title="Routing"/>
+        <PageHeader title={i18nT("روتینگ")}/>
         <Empty icon="forward" title={i18nT("\u0627\u06CC\u0646 \u0628\u062E\u0634 \u0641\u0642\u0637 \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u062E\u0627\u0631\u062C (\u0628\u0631\u06CC\u062C) \u0627\u0633\u062A")} body={i18nT("\u0631\u0648\u0644\u200C\u0647\u0627\u06CC \u0645\u0633\u06CC\u0631\u06CC\u0627\u0628\u06CC \u0631\u0648\u06CC \u0628\u0631\u06CC\u062C \u0627\u0639\u0645\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.")}/>
       </div>);
     }
     const enabledOut = d.outbounds.filter((o) => o.enabled);
-    const labelOf = (v: string) => d.outbounds.find((o) => o.value === v)?.label ?? i18nT("\u0646\u0627\u0645\u0639\u062A\u0628\u0631");
+    const labelOf = (v: string) => runtimeT(d.outbounds.find((o) => o.value === v)?.label ?? i18nT("\u0646\u0627\u0645\u0639\u062A\u0628\u0631"));
     const pages = Math.max(1, Math.ceil(rules.length / PER_PAGE));
     const cur = Math.min(page, pages - 1);
     const start = cur * PER_PAGE;
@@ -106,7 +107,7 @@ export default function RoutingView() {
         }
     }
     return (<div>
-      <PageHeader title="Routing" subtitle={i18nT("\u062A\u0631\u0627\u0641\u06CC\u06A9 \u0647\u0631 \u0628\u0631\u06CC\u062C \u0631\u0627 \u0628\u0647 \u06CC\u06A9 \u062E\u0631\u0648\u062C\u06CC \u0647\u062F\u0627\u06CC\u062A \u06A9\u0646\u06CC\u062F. \u0631\u0648\u0644\u200C\u0647\u0627 \u0628\u0647 \u062A\u0631\u062A\u06CC\u0628 \u0627\u062C\u0631\u0627 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.")} actions={<>
+      <PageHeader title={i18nT("روتینگ")} subtitle={i18nT("\u062A\u0631\u0627\u0641\u06CC\u06A9 \u0647\u0631 \u0628\u0631\u06CC\u062C \u0631\u0627 \u0628\u0647 \u06CC\u06A9 \u062E\u0631\u0648\u062C\u06CC \u0647\u062F\u0627\u06CC\u062A \u06A9\u0646\u06CC\u062F. \u0631\u0648\u0644\u200C\u0647\u0627 \u0628\u0647 \u062A\u0631\u062A\u06CC\u0628 \u0627\u062C\u0631\u0627 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.")} actions={<>
             <button className="btn btn-sm" disabled={busy} onClick={addRule}>
               <Icon name="plus" size={14}/>{" " + i18nT("\u0631\u0648\u0644 \u062C\u062F\u06CC\u062F") + " "}</button>
             <button className="btn btn-primary btn-sm" disabled={busy} onClick={save}>
@@ -144,7 +145,7 @@ export default function RoutingView() {
                       <div className="mb-1.5 text-xs text-slate-400">{i18nT("\u0627\u0648\u062A\u0628\u0627\u0646\u062F (\u062E\u0631\u0648\u062C\u06CC)")}</div>
                       <select className="field h-8 text-sm" value={r.outbound} onChange={(e) => patch(i, { outbound: e.target.value })}>
                         {r.outbound && !enabledOut.some((o) => o.value === r.outbound) && (<option value={r.outbound}>{labelOf(r.outbound)}{" " + i18nT("(\u063A\u06CC\u0631\u0641\u0639\u0627\u0644)")}</option>)}
-                        {enabledOut.map((o) => (<option key={o.value} value={o.value}>{o.label}</option>))}
+                        {enabledOut.map((o) => (<option key={o.value} value={o.value}>{runtimeT(o.label)}</option>))}
                       </select>
                     </div>
                   </section>);

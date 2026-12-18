@@ -1,5 +1,6 @@
 "use client";
 import { i18nT, i18nTV } from "@/lib/i18n";
+import { runtimeT } from "@/lib/i18n-runtime";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { checkUpdatesAction, getUpdatePanelAction, startUpdateAction, type UpdatePanelData } from "@/app/update-actions";
 import { Icon, Spinner, timeAgo, useUI } from "@/components/ui";
@@ -105,8 +106,9 @@ export default function UpdatePanel() {
               {info.panel.hasUpdate ? <span className="badge badge-ok">{i18nT("\u0646\u0633\u062E\u0647 \u062C\u062F\u06CC\u062F")}</span> : <span className="badge badge-mute">{i18nT("\u0628\u0647\u200C\u0631\u0648\u0632")}</span>}
             </div>
             <div className="text-sm text-slate-300">{i18nT("\u0646\u0635\u0628\u200C\u0634\u062F\u0647:") + " "}{later(info.panel.current)}</div>
-            <div className="mt-1 text-sm text-slate-300">{" " + i18nT("\u0622\u062E\u0631\u06CC\u0646 \u0646\u0633\u062E\u0647:") + " "}{later(info.panel.latest)}
-              {info.panel.url && (<a className="mr-2 text-cyan-300 hover:underline" href={info.panel.url} target="_blank" rel="noreferrer">GitHub</a>)}
+            <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-slate-300">
+              <span>{i18nT("\u0622\u062E\u0631\u06CC\u0646 \u0646\u0633\u062E\u0647:")}</span>{later(info.panel.latest)}
+              {info.panel.url && (<a className="text-cyan-300 hover:underline" href={info.panel.url} target="_blank" rel="noreferrer">GitHub</a>)}
             </div>
             {info.panel.error && <div className="mt-1 text-xs text-amber-300">{i18nT("\u062E\u0637\u0627\u06CC \u0628\u0631\u0631\u0633\u06CC:") + " "}{info.panel.error}</div>}
             <button className="btn btn-sm btn-primary mt-3" disabled={!!busy || running || !info.live || !info.panel.hasUpdate} onClick={() => run("panel")}>
@@ -118,8 +120,9 @@ export default function UpdatePanel() {
               {info.xray.hasUpdate ? <span className="badge badge-ok">{i18nT("\u0646\u0633\u062E\u0647 \u062C\u062F\u06CC\u062F")}</span> : <span className="badge badge-mute">{i18nT("\u0628\u0647\u200C\u0631\u0648\u0632")}</span>}
             </div>
             <div className="text-sm text-slate-300">{i18nT("\u0646\u0635\u0628\u200C\u0634\u062F\u0647:") + " "}{later(info.xray.current || null)}</div>
-            <div className="mt-1 text-sm text-slate-300">{" " + i18nT("\u0622\u062E\u0631\u06CC\u0646 \u0646\u0633\u062E\u0647:") + " "}{later(info.xray.latest)}
-              {info.xray.url && (<a className="mr-2 text-cyan-300 hover:underline" href={info.xray.url} target="_blank" rel="noreferrer">GitHub</a>)}
+            <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-slate-300">
+              <span>{i18nT("\u0622\u062E\u0631\u06CC\u0646 \u0646\u0633\u062E\u0647:")}</span>{later(info.xray.latest)}
+              {info.xray.url && (<a className="text-cyan-300 hover:underline" href={info.xray.url} target="_blank" rel="noreferrer">GitHub</a>)}
             </div>
             {info.xray.error && <div className="mt-1 text-xs text-amber-300">{i18nT("\u062E\u0637\u0627\u06CC \u0628\u0631\u0631\u0633\u06CC:") + " "}{info.xray.error}</div>}
             <button className="btn btn-sm btn-primary mt-3" disabled={!!busy || running || !info.live || !info.xray.hasUpdate} onClick={() => run("xray")}>
@@ -147,12 +150,12 @@ export default function UpdatePanel() {
                   {s.status === "running" ? <Spinner size={13}/> : stepIcon[s.status]}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className={s.status === "pending" ? "text-slate-500" : "text-slate-200"}>{s.title}</div>
-                  {s.detail && <div className="mt-0.5 whitespace-pre-line break-words text-xs text-slate-500">{s.detail}</div>}
+                  <div className={s.status === "pending" ? "text-slate-500" : "text-slate-200"}>{runtimeT(s.title)}</div>
+                  {s.detail && <div className="mt-0.5 whitespace-pre-line break-words text-xs text-slate-500">{runtimeT(s.detail)}</div>}
                 </div>
               </li>))}
           </ol>
-          {job.error && <div className="mt-3 whitespace-pre-line break-words rounded-lg bg-rose-500/10 p-3 text-xs leading-6 text-rose-300"><div className="mb-1 font-bold">{i18nT("\u0639\u0644\u062A \u062E\u0637\u0627")}</div>{job.error}</div>}
+          {job.error && <div className="mt-3 whitespace-pre-line break-words rounded-lg bg-rose-500/10 p-3 text-xs leading-6 text-rose-300"><div className="mb-1 font-bold">{i18nT("\u0639\u0644\u062A \u062E\u0637\u0627")}</div>{runtimeT(job.error)}</div>}
           {job.status === "restarting" && (<div className="mt-3 text-sm text-cyan-300">{i18nT("\u062F\u0631 \u062D\u0627\u0644 \u0631\u06CC\u200C\u0627\u0633\u062A\u0627\u0631\u062A \u067E\u0646\u0644... \u0635\u0641\u062D\u0647 \u062A\u0627 \u0686\u0646\u062F \u062B\u0627\u0646\u06CC\u0647 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u0628\u0627\u0634\u062F.")}</div>)}
           {job.finishedAt && <div className="mt-2 text-xs text-slate-500">{i18nT("\u067E\u0627\u06CC\u0627\u0646:") + " "}{timeAgo(job.finishedAt)}</div>}
         </div>)}

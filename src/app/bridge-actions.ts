@@ -35,9 +35,18 @@ import {
   saveCleanSwitchInfo,
   setCleanAuto,
   cleanStatesOf,
+  clearCleanBlacklist,
+  clearCleanPending,
+  getCleanBlacklistCount,
+  getCleanLockMap,
+  getCleanSettings,
+  saveCleanSettings,
+  setCleanLock,
   type CleanIpHealth,
   type CleanAutoMap,
   type CleanSwitchInfo,
+  type CleanSettings,
+  type CleanLockMap,
 } from "@/lib/cleanmon";
 import { deleteBridgeMon, normalizeBridgeCdn, saveBridgeMon } from "@/lib/bridgemon";
 import { cdnTickFor, saveCdnMonFor } from "@/lib/netmon";
@@ -59,7 +68,7 @@ const fail = (error: string): Res<never> => ({ ok: false, error });
 const str = (v: unknown) => String(v ?? "").trim();
 const LIVE_MS = 60_000;
 
-export type { BridgeMonView, BridgeProviderView, CleanIpHealth, CleanAutoMap, CleanSwitchInfo };
+export type { BridgeMonView, BridgeProviderView, CleanIpHealth, CleanAutoMap, CleanSwitchInfo, CleanSettings, CleanLockMap };
 
 export interface BridgesData {
   role: "iran" | "kharej";
@@ -88,6 +97,12 @@ export interface BridgeCleanIpData {
   health: CleanIpHealth[];
   /** آخرین سوئیچ خودکار هر (CDN، پروتکل) — پایدار حتی بعد از ری‌استارت */
   switchInfo: Record<string, CleanSwitchInfo>;
+  /** تنظیمات مشترک سوئیچ خودکار این بریج. */
+  settings: CleanSettings;
+  /** قفل انتخاب دستی هر (CDN، پروتکل). */
+  locks: CleanLockMap;
+  /** تعداد کاندیدهای ناموفق که موقتاً در لیست سیاه هستند. */
+  blacklisted: number;
 }
 
 async function autoUpdateMap(): Promise<Record<string, boolean>> {
@@ -324,19 +339,27 @@ export async function setBridgeCdnAutoUpdateAction(id: string, on: boolean): Pro
 }
 
 /** روی بریج: لیست آی‌پی‌های تمیز اسکن‌شده + انتخاب فعلی + وضعیت سوئیچ خودکار و سلامت. */
+async function bridgeCleanIpData(id: string): Promise<BridgeCleanIpData> {
+  const [map, items, auto, switchInfo, settings, locks, blacklisted] = await Promise.all([
+    getCleanIpMap(id),
+    listCleanIps(),
+    getCleanAutoMap(id),
+    getCleanSwitchInfo(id),
+    getCleanSettings(id),
+    getCleanLockMap(id),
+    getCleanBlacklistCount(id),
+  ]);
+  const health = cleanStatesOf(id);
+  return { map, auto, items, health, switchInfo, settings, locks, blacklisted };
+}
+
+/** روی بریج: لیست آی‌پی‌های تمیز اسکن‌شده + انتخاب فعلی + وضعیت سوئیچ خودکار و سلامت. */
 export async function getBridgeCleanIpAction(id: string): Promise<Res<BridgeCleanIpData>> {
   await assertAdmin();
   const cfg = await getConfig();
   if (cfg.role !== "kharej") return fail("این بخش فقط روی سرور خارج (بریج) است.");
   if (!(await getBridge(id))) return fail("بریج پیدا نشد.");
-  const [map, items, auto, switchInfo] = await Promise.all([
-    getCleanIpMap(id),
-    listCleanIps(),
-    getCleanAutoMap(id),
-    getCleanSwitchInfo(id),
-  ]);
-  const health = cleanStatesOf(id);
-  return { ok: true, data: { map, auto, items, health, switchInfo } };
+  return { ok: true, data: await bridgeCleanIpData(id) };
 }
 
 /**
@@ -365,6 +388,7 @@ export async function saveBridgeCleanIpAction(
   const before = await getCleanIpMap(id);
   const prevIp = before[cdn]?.[proto] ?? "";
   await setBridgeCleanIp(id, cdn, proto, v || null);
+  clearCleanPending(id, `${cdn}:${proto}`);
   if (prevIp !== v) {
     const picked = v ? (await listCleanIps(cdn, proto)).find((x) => x.ip === v) : null;
     await saveCleanSwitchInfo(id, `${cdn}:${proto}`, {
@@ -426,6 +450,57 @@ export async function setBridgeCleanAutoAction(
     note: on ? "سوئیچ خودکار روشن شد." : "سوئیچ خودکار خاموش شد.",
     data: await build(),
   };
+}
+
+/** روی بریج: ذخیره‌ی آستانه‌ها و تعداد کاندیدهای بررسی‌شده‌ی سوئیچ خودکار. */
+export async function saveBridgeCleanSettingsAction(id: string, settings: Partial<CleanSettings>): Promise<Res<BridgeCleanIpData>> {
+  await assertAdmin();
+  const cfg = await getConfig();
+  if (cfg.role !== "kharej") return fail("این کار فقط روی سرور خارج (بریج) انجام می‌شود.");
+  const b = await getBridge(id);
+  if (!b) return fail("بریج پیدا نشد.");
+  if (!settings || typeof settings !== "object") return fail("تنظیمات نامعتبر است.");
+  await saveCleanSettings(id, settings);
+  await addEvent("info", "cleanip", `تنظیمات سوئیچ خودکار آی‌پی تمیز بریج «${b.name}» ذخیره شد`);
+  return { ok: true, note: "تنظیمات ذخیره شد.", data: await bridgeCleanIpData(id) };
+}
+
+/** روی بریج: قفل انتخاب دستی یک مسیر؛ تا روشن بودنش سوئیچ خودکار آن را تغییر نمی‌دهد. */
+export async function setBridgeCleanLockAction(
+  id: string,
+  cdn: Cdn,
+  proto: Proto,
+  on: boolean,
+): Promise<Res<BridgeCleanIpData>> {
+  await assertAdmin();
+  const cfg = await getConfig();
+  if (cfg.role !== "kharej") return fail("این کار فقط روی سرور خارج (بریج) انجام می‌شود.");
+  const b = await getBridge(id);
+  if (!b) return fail("بریج پیدا نشد.");
+  if (!CDNS.includes(cdn)) return fail("CDN نامعتبر است.");
+  if (!PROTOS.includes(proto)) return fail("پروتکل نامعتبر است.");
+  const current = (await getCleanIpMap(id))[cdn]?.[proto] ?? "";
+  if (on && !current) return fail("برای قفل دستی اول یک آی‌پی تمیز انتخاب کنید.");
+  await setCleanLock(id, cdn, proto, !!on);
+  clearCleanPending(id, `${cdn}:${proto}`);
+  await addEvent(
+    "info",
+    "cleanip",
+    on
+      ? `قفل انتخاب دستی آی‌پی تمیز ${CDN_LABEL[cdn]} · ${PROTO_LABEL[proto]} بریج «${b.name}» روشن شد`
+      : `قفل انتخاب دستی آی‌پی تمیز ${CDN_LABEL[cdn]} · ${PROTO_LABEL[proto]} بریج «${b.name}» خاموش شد`,
+  );
+  return { ok: true, note: on ? "قفل دستی روشن شد." : "قفل دستی خاموش شد.", data: await bridgeCleanIpData(id) };
+}
+
+/** روی بریج: پاک کردن لیست سیاه موقت کاندیدهای ناموفق. */
+export async function clearBridgeCleanBlacklistAction(id: string): Promise<Res<BridgeCleanIpData>> {
+  await assertAdmin();
+  const cfg = await getConfig();
+  if (cfg.role !== "kharej") return fail("این کار فقط روی سرور خارج (بریج) انجام می‌شود.");
+  if (!(await getBridge(id))) return fail("بریج پیدا نشد.");
+  await clearCleanBlacklist(id);
+  return { ok: true, note: "لیست سیاه موقت پاک شد.", data: await bridgeCleanIpData(id) };
 }
 
 /** روی بریج: probe مجدد آی‌پی‌های فعلی لیست (دکمه‌ی «به‌روزرسانی لیست»). */

@@ -30,10 +30,10 @@ function Card({ title, icon, summary, children, open = true, onToggle, }: {
         <span className="block truncate text-lg font-bold">{title}</span>
         <span className="mt-1 block text-xs text-slate-500">{summary}</span>
       </span>
-      {onToggle && <span className="shrink-0 text-slate-400">{open ? "▴" : "▾"}</span>}
+      {onToggle && (<span className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.025] px-2.5 py-1 text-[0.68rem] text-slate-400"><span className="hidden sm:inline">{open ? i18nT("بستن") : i18nT("باز کردن")}</span><span aria-hidden>{open ? "▴" : "▾"}</span></span>)}
     </>);
     return (<section className="glass overflow-hidden">
-      {onToggle ? (<button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center gap-3 p-5 text-right sm:p-6">
+      {onToggle ? (<button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full cursor-pointer items-center gap-3 p-5 text-start transition hover:bg-white/[0.025] sm:p-6">
           {head}
         </button>) : (<div className="flex items-center gap-3 p-5 sm:p-6">{head}</div>)}
       {open && <div className="space-y-6 border-t border-white/[0.06] p-5 sm:p-6">{children}</div>}

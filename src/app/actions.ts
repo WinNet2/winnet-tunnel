@@ -38,7 +38,7 @@ import {
   saveConfig,
   syncPortalBridges,
 } from "@/lib/store";
-import { isLive, journal, serviceInfo, sh, DIR, SERVICE } from "@/lib/system";
+import { clearServerLogs, isLive, journal, serviceInfo, sh, DIR, SERVICE } from "@/lib/system";
 import { CDNS, PROTOS, FINGERPRINTS, XHTTP_MODES, STATS_API_PORT, defaultConfig, isHostLike, validPort, type Config, type NodeRow } from "@/lib/types";
 import { makeNodeBundle, panelOutboundSnippet } from "@/lib/xray";
 import { dropSuggestions } from "@/lib/tgbot";
@@ -451,8 +451,14 @@ export async function logsAction(): Promise<
   };
 }
 
-export async function clearLogsAction(): Promise<Res> {
+export async function clearLogsAction(): Promise<Res<{ files: number; journal: boolean }>> {
   await assertAdmin();
   await clearEvents();
-  return { ok: true };
+  try {
+    const server = await clearServerLogs();
+    return { ok: true, data: server };
+  }
+  catch (e) {
+    return { ok: false, error: "پاک‌سازی لاگ‌های سرور ناموفق بود: " + (e instanceof Error ? e.message : String(e)) };
+  }
 }

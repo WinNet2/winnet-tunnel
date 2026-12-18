@@ -99,6 +99,40 @@ export async function journal(lines = 80): Promise<string> {
   return r.stdout.trim();
 }
 
+/**
+ * Clear server-side log files and Winnet journal history along with the
+ * event/probe history in the database. Destructive; only called after the
+ * admin confirms the “Clear logs” dialog.
+ */
+export async function clearServerLogs(): Promise<{ files: number; journal: boolean }> {
+  if (!isLive()) return { files: 0, journal: false };
+  let files = 0;
+  for (const cmd of [
+    "find /tmp -maxdepth 1 -type f -name 'winnet-*.log*' -print -delete 2>/dev/null",
+    "find /var/log/winnet-tunnel -maxdepth 1 -type f -name '*.log*' -print -delete 2>/dev/null",
+  ]) {
+    try {
+      const r = await sh(cmd);
+      files += r.stdout.split(/\r?\n/).filter(Boolean).length;
+    } catch {
+      /* best effort */
+    }
+  }
+  // journald has no per-unit delete API. Rotate now, wait a moment, then
+  // vacuum the newly archived files (older than 1s) so the Xray log tab is
+  // emptied too. This clears journal history for the whole dedicated panel.
+  let journal = false;
+  try {
+    await sh("journalctl --rotate --quiet 2>/dev/null || true");
+    await new Promise((r) => setTimeout(r, 1200));
+    const v = await sh("journalctl --vacuum-time=1s --quiet 2>/dev/null");
+    journal = v.code === 0;
+  } catch {
+    /* journal may be volatile or unavailable */
+  }
+  return { files, journal };
+}
+
 export async function openFirewall(ports: number[]) {
   if (!isLive() || !ports.length) return;
   const st = await sh("command -v ufw >/dev/null && ufw status | head -1");

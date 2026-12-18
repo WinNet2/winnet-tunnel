@@ -1,8 +1,9 @@
 "use client";
 import { i18nT, i18nTV } from "@/lib/i18n";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { beginTotpSetupAction, confirmTotpSetupAction, createAdminAction, deleteAdminAction, disableTotpAction, getAccountSecurityAction, revokeOtherSessionsAction, revokeSessionAction, type AccountSecurityData, } from "@/app/account-actions";
-import { CopyButton, Field, Icon, Spinner, timeAgo, useUI } from "@/components/ui";
+import { CopyButton, Field, Icon, Modal, Spinner, timeAgo, useUI } from "@/components/ui";
+import { encodeQr, qrSvgPath } from "@/lib/qr";
 function Card({ title, icon, children }: {
     title: string;
     icon: string;
@@ -26,6 +27,7 @@ export default function SecurityPanels({ initial }: {
         url: string;
     } | null>(null);
     const [code, setCode] = useState("");
+    const [qrOpen, setQrOpen] = useState(false);
     const [disablePw, setDisablePw] = useState("");
     const [newUser, setNewUser] = useState("");
     const [newPass, setNewPass] = useState("");
@@ -70,6 +72,7 @@ export default function SecurityPanels({ initial }: {
         const ok = await run("totp-confirm", () => confirmTotpSetupAction(code), i18nT("\u0648\u0631\u0648\u062F \u062F\u0648 \u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0641\u0639\u0627\u0644 \u0634\u062F"));
         if (ok) {
             setSetup(null);
+            setQrOpen(false);
             setCode("");
         }
     }
@@ -96,9 +99,13 @@ export default function SecurityPanels({ initial }: {
               {busy === "totp-off" ? <Spinner size={14}/> : <Icon name="shield" size={15}/>}{" " + i18nT("\u063A\u06CC\u0631\u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC") + " "}</button>
           </>) : setup ? (<>
             <div className="text-sm leading-7 text-slate-300">{" " + i18nT("\u0627\u06CC\u0646 \u06A9\u0644\u06CC\u062F \u0631\u0627 \u062F\u0631 \u0627\u067E Authenticator (Google Authenticator\u060C Aegis\u060C \u2026) \u0628\u0647\u200C\u0635\u0648\u0631\u062A \u062F\u0633\u062A\u06CC \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F\u060C \u0633\u067E\u0633 \u06A9\u062F \u06F6 \u0631\u0642\u0645\u06CC \u0631\u0627 \u062B\u0628\u062A \u06A9\u0646\u06CC\u062F.") + " "}</div>
-            <div className="glass-flat flex items-center justify-between gap-2 p-3">
-              <code className="ltr break-all text-sm text-cyan-200" dir="ltr">{setup.secret}</code>
-              <CopyButton text={setup.secret} label={i18nT("\u06A9\u067E\u06CC \u06A9\u0644\u06CC\u062F")}/>
+            <div className="glass-flat flex flex-wrap items-center justify-between gap-2 p-3">
+              <code className="ltr min-w-0 flex-1 break-all text-sm text-cyan-200" dir="ltr">{setup.secret}</code>
+              <div className="flex shrink-0 items-center gap-2">
+                <CopyButton text={setup.secret} label={i18nT("\u06A9\u067E\u06CC \u06A9\u0644\u06CC\u062F")}/>
+                <button type="button" className="btn btn-sm" onClick={() => setQrOpen(true)}>
+                  <Icon name="qr" size={15}/>{" " + i18nT("\u0646\u0645\u0627\u06CC\u0634 \u0628\u0627\u0631\u06A9\u062F") + " "}</button>
+              </div>
             </div>
             <a className="ltr block break-all text-xs text-cyan-300 hover:underline" dir="ltr" href={setup.url}>
               {setup.url}
@@ -109,7 +116,7 @@ export default function SecurityPanels({ initial }: {
             <div className="flex gap-2">
               <button className="btn btn-sm btn-primary" disabled={busy === "totp-confirm" || code.length !== 6} onClick={confirmTotp}>
                 {busy === "totp-confirm" ? <Spinner size={14}/> : <Icon name="check" size={15}/>}{" " + i18nT("\u062A\u0623\u06CC\u06CC\u062F \u0648 \u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC") + " "}</button>
-              <button className="btn btn-sm" onClick={() => setSetup(null)}>{i18nT("\u0627\u0646\u0635\u0631\u0627\u0641")}</button>
+              <button className="btn btn-sm" onClick={() => { setSetup(null); setQrOpen(false); }}>{i18nT("\u0627\u0646\u0635\u0631\u0627\u0641")}</button>
             </div>
           </>) : (<>
             <div className="text-sm leading-7 text-slate-400">{" " + i18nT("\u0628\u0627 \u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC\u060C \u0647\u0646\u06AF\u0627\u0645 \u0648\u0631\u0648\u062F \u0639\u0644\u0627\u0648\u0647 \u0628\u0631 \u0631\u0645\u0632\u060C \u06CC\u06A9 \u06A9\u062F \u06F6 \u0631\u0642\u0645\u06CC \u0627\u0632 \u0627\u067E Authenticator \u0647\u0645 \u0644\u0627\u0632\u0645 \u0645\u06CC\u200C\u0634\u0648\u062F.") + " "}</div>
@@ -167,5 +174,24 @@ export default function SecurityPanels({ initial }: {
             {busy === "admin-add" ? <Spinner size={14}/> : <Icon name="plus" size={15}/>}{" " + i18nT("\u0627\u0641\u0632\u0648\u062F\u0646 \u0645\u062F\u06CC\u0631") + " "}</button>
         </Card>
       </div>
+      {qrOpen && setup && (<Modal open onClose={() => setQrOpen(false)} title={i18nT("بارکد ورود دو مرحله‌ای")}>
+          <div className="flex flex-col items-center gap-4">
+            <TotpQr value={setup.url}/>
+            <p className="max-w-sm text-center text-xs leading-6 text-slate-400">{i18nT("این بارکد را با Google Authenticator، Aegis یا هر برنامه‌ی Authenticator دیگر اسکن کنید؛ دیگر نیازی به کپی کردن کلید نیست.")}</p>
+          </div>
+        </Modal>)}
+    </div>);
+}
+function TotpQr({ value }: {
+    value: string;
+}) {
+    const qr = useMemo(() => encodeQr(value), [value]);
+    const quiet = 4;
+    const total = qr.size + quiet * 2;
+    return (<div className="rounded-2xl bg-white p-3">
+      <svg width={232} height={232} viewBox={`0 0 ${total} ${total}`} role="img" aria-label={i18nT("بارکد ورود دو مرحله‌ای")} shapeRendering="crispEdges">
+        <rect width={total} height={total} fill="#ffffff"/>
+        <path d={qrSvgPath(qr, quiet)} fill="#09090b"/>
+      </svg>
     </div>);
 }

@@ -1,5 +1,5 @@
 "use client";
-import { i18nT, i18nTV } from "@/lib/i18n";
+import { currentUiLang, i18nT, i18nTV } from "@/lib/i18n";
 import { useState } from "react";
 import { issueSslAction, randomPanelPathAction, savePanelPathAction, savePanelPortAction, } from "@/app/ssl-actions";
 import { Field, Icon, Spinner, useUI } from "@/components/ui";
@@ -129,7 +129,7 @@ export default function SslCard({ initial }: {
           <div>
             <div className="text-xs text-slate-500">{i18nT("\u0627\u0646\u0642\u0636\u0627")}</div>
             <div>
-              {new Date(info.validTo).toLocaleString("fa-IR")} <span className="text-slate-500">({fmtLeft(info.hoursLeft)})</span>
+              <span dir={currentUiLang() === "en" ? "ltr" : undefined}>{new Date(info.validTo).toLocaleString(currentUiLang() === "en" ? "en-GB" : "fa-IR", currentUiLang() === "en" ? { dateStyle: "medium", timeStyle: "short" } : undefined)}</span> <span className="text-slate-500">({fmtLeft(info.hoursLeft)})</span>
             </div>
           </div>
           <div>

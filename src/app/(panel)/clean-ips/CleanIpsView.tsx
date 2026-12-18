@@ -234,7 +234,7 @@ export default function CleanIpsView() {
                   {progress.passed}{" " + i18nT("\u0622\u06CC\u200C\u067E\u06CC \u062A\u0645\u06CC\u0632 \u067E\u06CC\u062F\u0627 \u0634\u062F") + " "}</span>
               </div>
               <div className="h-2 w-full overflow-hidden rounded-full bg-white/5">
-                <div className="h-full rounded-full bg-gradient-to-l from-cyan-400 to-indigo-400 transition-all duration-300" style={{ width: `${percent}%` }}/>
+                <div className="h-full rounded-full bg-gradient-to-l from-cyan-400 to-violet-400 transition-all duration-300" style={{ width: `${percent}%` }}/>
               </div>
             </div>)}
         </section>

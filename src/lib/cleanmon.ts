@@ -21,6 +21,48 @@ export interface CleanIpHealth {
   pendingRounds?: number;
 }
 
+/** Per-bridge tuning for clean-IP automatic switching (stored in wn_settings). */
+export interface CleanSettings {
+  /** Required percentage improvement over the current IP (default 20). */
+  betterPct: number;
+  /** Required minimum latency gain in milliseconds (default 10). */
+  minGainMs: number;
+  /** Consecutive winning rounds before switching while the current IP is up. */
+  confirmRounds: number;
+  /** Minimum minutes between switches while current IP is up; 0 disables it. */
+  cooldownMin: number;
+  /** How many of the fastest healthy stored IPs to test per round. */
+  maxCandidates: number;
+  /** Minutes a failed candidate is skipped; 0 disables the temporary blacklist. */
+  blacklistMin: number;
+}
+
+export const DEFAULT_CLEAN_SETTINGS: CleanSettings = {
+  betterPct: 20, minGainMs: 10, confirmRounds: 3, cooldownMin: 10, maxCandidates: 3, blacklistMin: 30,
+};
+
+/** Manual pins per CDN/protocol: while true, automatic switching never moves that route. */
+export type CleanLockMap = Partial<Record<Cdn, Partial<Record<Proto, boolean>>>>;
+
+function cleanSettingInt(v: unknown, fallback: number, min: number, max: number): number {
+  if (v === undefined || v === null || v === "") return fallback;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+export function normalizeCleanSettings(raw: unknown): CleanSettings {
+  const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  return {
+    betterPct: cleanSettingInt(o.betterPct, DEFAULT_CLEAN_SETTINGS.betterPct, 1, 90),
+    minGainMs: cleanSettingInt(o.minGainMs, DEFAULT_CLEAN_SETTINGS.minGainMs, 0, 1000),
+    confirmRounds: cleanSettingInt(o.confirmRounds, DEFAULT_CLEAN_SETTINGS.confirmRounds, 1, 10),
+    cooldownMin: cleanSettingInt(o.cooldownMin, DEFAULT_CLEAN_SETTINGS.cooldownMin, 0, 1440),
+    maxCandidates: cleanSettingInt(o.maxCandidates, DEFAULT_CLEAN_SETTINGS.maxCandidates, 1, 10),
+    blacklistMin: cleanSettingInt(o.blacklistMin, DEFAULT_CLEAN_SETTINGS.blacklistMin, 0, 1440),
+  };
+}
+
 /** نقشه‌ی سوئیچ خودکار فعال برای هر (CDN، پروتکل). */
 export type CleanAutoMap = Partial<Record<Cdn, Partial<Record<Proto, boolean>>>>;
 
@@ -45,15 +87,13 @@ const TICK_MS = 30_000;
 const HIGH_MS = 1200;
 const DOWN_FAILS = 2;
 const HIGH_STREAK = 3;
-const MIN_SWITCH_MS = 600_000;
-const MAX_CANDIDATES = 5;
-const BETTER = 0.8;
-const MIN_GAIN_MS = 10;
-const CONFIRM_N = 3;
 
 const AUTO_KEY = (bid: string) => `cipauto:${bid}`;
 const LAST_KEY = (bid: string) => `ciplast:${bid}`;
 const INFO_KEY = (bid: string) => `cipinfo:${bid}`;
+const SETTINGS_KEY = (bid: string) => `cipconf:${bid}`;
+const LOCK_KEY = (bid: string) => `ciplock:${bid}`;
+const BLACK_KEY = (bid: string) => `cipblack:${bid}`;
 
 export interface CleanSwitchInfo {
   at: number;
@@ -153,6 +193,80 @@ export async function setCleanAuto(bid: string, cdn: Cdn, proto: Proto, on: bool
   if (!Object.keys(next).length) RT.delete(bid);
 }
 
+export async function getCleanSettings(bid: string): Promise<CleanSettings> {
+  return normalizeCleanSettings(await getSetting<unknown>(SETTINGS_KEY(bid), {}));
+}
+
+export async function saveCleanSettings(bid: string, patch: unknown): Promise<CleanSettings> {
+  const cur = await getCleanSettings(bid);
+  const p = patch && typeof patch === "object" ? (patch as Record<string, unknown>) : {};
+  const next = normalizeCleanSettings({ ...cur, ...p });
+  await setSetting(SETTINGS_KEY(bid), next);
+  return next;
+}
+
+export async function getCleanLockMap(bid: string): Promise<CleanLockMap> {
+  const raw = await getSetting<unknown>(LOCK_KEY(bid), {});
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const out: CleanLockMap = {};
+  for (const c of CDNS) {
+    const sub = o[c];
+    if (!sub || typeof sub !== "object") continue;
+    const m: Partial<Record<Proto, boolean>> = {};
+    for (const p of PROTOS) if ((sub as Record<string, unknown>)[p] === true) m[p] = true;
+    if (Object.keys(m).length) out[c] = m;
+  }
+  return out;
+}
+
+export async function setCleanLock(bid: string, cdn: Cdn, proto: Proto, on: boolean): Promise<void> {
+  const cur = await getCleanLockMap(bid);
+  const next: CleanLockMap = { ...cur, [cdn]: { ...(cur[cdn] ?? {}) } };
+  const sub = next[cdn] as Partial<Record<Proto, boolean>>;
+  if (on) sub[proto] = true;
+  else delete sub[proto];
+  if (!Object.keys(sub).length) delete next[cdn];
+  await setSetting(LOCK_KEY(bid), next);
+}
+
+/** Cancel an in-flight confirmation for a route (used by manual pick/lock changes). */
+export function clearCleanPending(bid: string, key: string): void {
+  const rt = RT.get(bid);
+  if (!rt) return;
+  rt.pending.delete(key);
+  const st = rt.states.get(key);
+  if (st) {
+    st.pendingIp = undefined;
+    st.pendingRounds = undefined;
+  }
+}
+
+/** Read active temporary-blacklist entries; expired entries are dropped lazily. */
+async function readCleanBlacklist(bid: string): Promise<Record<string, number>> {
+  const raw = await getSetting<unknown>(BLACK_KEY(bid), {});
+  const src = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const now = Date.now();
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(src)) if (typeof v === "number" && Number.isFinite(v) && v > now) out[k] = v;
+  if (Object.keys(out).length !== Object.keys(src).length) await setSetting(BLACK_KEY(bid), out).catch(() => undefined);
+  return out;
+}
+
+async function addCleanBlacklist(bid: string, key: string, ip: string, minutes: number): Promise<void> {
+  if (minutes <= 0) return;
+  const list = await readCleanBlacklist(bid);
+  list[`${key}:${ip}`] = Date.now() + minutes * 60_000;
+  await setSetting(BLACK_KEY(bid), list).catch(() => undefined);
+}
+
+export async function getCleanBlacklistCount(bid: string): Promise<number> {
+  return Object.keys(await readCleanBlacklist(bid)).length;
+}
+
+export async function clearCleanBlacklist(bid: string): Promise<void> {
+  await deleteSetting(BLACK_KEY(bid));
+}
+
 export async function deleteCleanAuto(bid: string): Promise<void> {
   await deleteSetting(AUTO_KEY(bid));
   await deleteSetting(LAST_KEY(bid)).catch(() => {});
@@ -216,6 +330,8 @@ export async function cleanTick(): Promise<void> {
 async function tickBridge(b: BridgeRow, auto: CleanAutoMap): Promise<void> {
   const map = await getCleanIpMap(b.id);
   const rt = rtOf(b.id);
+  const settings = await getCleanSettings(b.id);
+  const locks = await getCleanLockMap(b.id);
   const persisted = await readLastSwitches(b.id);
   for (const [k, v] of Object.entries(persisted)) {
     const cur = rt.lastSwitches.get(k) ?? 0;
@@ -231,7 +347,7 @@ async function tickBridge(b: BridgeRow, auto: CleanAutoMap): Promise<void> {
       const key = `${c}:${p}`;
       keys.add(key);
       const autoOn = !!auto[c]?.[p];
-      tasks.push(checkOne(b, c, p, ip, autoOn, rt.lastSwitches.get(key) ?? 0));
+      tasks.push(checkOne(b, c, p, ip, autoOn, rt.lastSwitches.get(key) ?? 0, !!locks[c]?.[p], settings));
     }
   }
   for (const k of [...rt.states.keys()]) {
@@ -248,6 +364,8 @@ async function checkOne(
   ip: string,
   autoOn: boolean,
   persistedLastSwitch: number,
+  locked: boolean,
+  settings: CleanSettings,
 ): Promise<void> {
   const key = `${cdn}:${proto}`;
   const rt = rtOf(b.id);
@@ -325,6 +443,13 @@ async function checkOne(
     st.pendingRounds = undefined;
     return;
   }
+  if (locked) {
+    // Manual pin: keep monitoring health, but never move this route.
+    rt.pending.delete(key);
+    st.pendingIp = undefined;
+    st.pendingRounds = undefined;
+    return;
+  }
   const curDead = st.fails >= DOWN_FAILS;
   const curHigh = st.highs >= HIGH_STREAK;
   if (!curDead && !curHigh) {
@@ -333,13 +458,15 @@ async function checkOne(
     st.pendingRounds = undefined;
     return;
   }
-  if (!curDead && Date.now() - st.lastSwitchAt < MIN_SWITCH_MS) {
-    st.note = "تغییر لازم است؛ تا ۱۰ دقیقه بعد از آخرین سوئیچ صبر می‌شود مگر قطع کامل IP.";
+  if (!curDead && settings.cooldownMin > 0 && Date.now() - st.lastSwitchAt < settings.cooldownMin * 60_000) {
+    st.note = `تغییر لازم است؛ تا ${settings.cooldownMin} دقیقه بعد از آخرین سوئیچ صبر می‌شود مگر قطع کامل IP.`;
     rt.pending.delete(key);
+    st.pendingIp = undefined;
+    st.pendingRounds = undefined;
     return;
   }
 
-  await autoSwitch(b, cdn, proto, ip, st, curDead);
+  await autoSwitch(b, cdn, proto, ip, st, curDead, settings);
 }
 
 async function evalCleanCandidate(b: BridgeRow, cdn: Cdn, proto: Proto, ip: string): Promise<{ ok: boolean; ms: number | null; code: number }> {
@@ -366,16 +493,17 @@ async function autoSwitch(
   currentIp: string,
   st: CleanIpHealth,
   dead: boolean,
+  settings: CleanSettings,
 ): Promise<void> {
   const key = `${cdn}:${proto}`;
   const rt = rtOf(b.id);
+  const blocked = await readCleanBlacklist(b.id);
   const all = await listCleanIps(cdn, proto);
-  const cands = all
-    .filter((x) => x.ip !== currentIp && x.latencyMs != null)
-    .slice(0, MAX_CANDIDATES);
+  const eligible = all.filter((x) => x.ip !== currentIp && x.latencyMs != null);
+  const cands = eligible.filter((x) => !blocked[`${key}:${x.ip}`]).slice(0, settings.maxCandidates);
 
   if (!cands.length) {
-    st.note = "آی‌پی جایگزینی موجود نیست";
+    st.note = eligible.length ? "همه‌ی کاندیدهای موجود موقتاً در لیست سیاه هستند" : "آی‌پی جایگزینی موجود نیست";
     rt.pending.delete(key);
     st.pendingIp = undefined;
     st.pendingRounds = undefined;
@@ -386,11 +514,14 @@ async function autoSwitch(
 
   // Evaluate candidates with the same stable method as protocol probing:
   // one warm-up + three HTTP/1.1 samples, median. The best healthy candidate
-  // must also be meaningfully faster than the current IP (20% + 10 ms).
+  // must also be meaningfully faster than the current IP (settings.betterPct + minGainMs).
   let best: { ip: string; ms: number; code: number } | null = null;
   for (const cand of cands) {
     const r = await evalCleanCandidate(b, cdn, proto, cand.ip);
-    if (!r.ok || r.ms === null) continue;
+    if (!r.ok || r.ms === null) {
+      await addCleanBlacklist(b.id, key, cand.ip, settings.blacklistMin);
+      continue;
+    }
     if (!best || r.ms < best.ms) best = { ip: cand.ip, ms: r.ms, code: r.code };
   }
 
@@ -405,9 +536,10 @@ async function autoSwitch(
   }
 
   const curMs = st.latencyMs;
-  const enough = dead || curMs === null || (best.ms < curMs * BETTER && curMs - best.ms >= MIN_GAIN_MS);
+  const better = settings.betterPct / 100;
+  const enough = dead || curMs === null || (best.ms <= curMs * (1 - better) && curMs - best.ms >= settings.minGainMs);
   if (!enough) {
-    st.note = `${best.ip} (میانه‌ی ۳ نمونه: ${best.ms} ms) به‌اندازه‌ی کافی از ${currentIp} (${curMs ?? "—"} ms) سریع‌تر نیست (حداقل ۲۰٪ و ${MIN_GAIN_MS} ms).`;
+    st.note = `${best.ip} (میانه‌ی ۳ نمونه: ${best.ms} ms) به‌اندازه‌ی کافی از ${currentIp} (${curMs ?? "—"} ms) سریع‌تر نیست (حداقل ${settings.betterPct}٪ و ${settings.minGainMs} ms).`;
     rt.pending.delete(key);
     st.pendingIp = undefined;
     st.pendingRounds = undefined;
@@ -419,7 +551,7 @@ async function autoSwitch(
   // candidate qualifies (above) or the current IP is healthy again.
   const rounds = (rt.pending.get(key)?.rounds ?? 0) + 1;
   rt.pending.set(key, { cand: best.ip, rounds });
-  const need = dead ? 1 : CONFIRM_N;
+  const need = dead ? 1 : settings.confirmRounds;
   if (rounds < need) {
     st.pendingIp = best.ip;
     st.pendingRounds = rounds;

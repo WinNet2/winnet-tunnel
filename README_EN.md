@@ -27,13 +27,14 @@ A web panel for managing Xray reverse tunnels on Linux servers. The panel and us
 - Cloudflare security-challenge detection that pauses switching while active
 - Suggestions with approve/reject buttons in the panel and in Telegram
 - Clean-IP auto-switch with median-of-3 evaluation, 3-round confirmation and persisted last result
+- Configurable thresholds, candidate count, cooldown and a temporary blacklist for failed candidates; per-route manual lock
 - Notification bell in the header, showing all events and suggestions on every page
 
 **Maintenance**
 - Telegram bot notifications (proxy supported)
 - After approval the suggestion message is removed from Telegram and only the latest confirmation remains
 - Scheduled database backups, optionally sent to Telegram
-- Scheduled log cleanup
+- Scheduled log cleanup; manual Clear logs also removes server log files and WinNet journal history
 - Configurable time zone (default: Asia/Tehran)
 - Logs, generated configuration and Xray service controls
  - Database backup restore (with an automatic safety backup)
@@ -45,7 +46,7 @@ A web panel for managing Xray reverse tunnels on Linux servers. The panel and us
 - scrypt password hashing, HttpOnly cookies and login throttling
  - TOTP two-factor login, multiple admins, session list/revoke and logout from other devices
 - Password, port, path and certificate can be changed from the **Account** page
-- Bilingual Persian/English UI (RTL/LTR) with the language choice stored in the database
+- Bilingual Persian/English UI (RTL/LTR) with the language choice stored in the database; English runtime translations for events and evaluation results
 - Installable web app (PWA) with a mobile bottom bar and safe-area support
 - Stable protocol latency evaluation: 1 warm-up + 3 samples, median; switching after 3 confirming rounds
 
