@@ -5,8 +5,6 @@ import {
   PROTOS,
   PROTO_LABEL,
   STATS_API_PORT,
-  cleanIpOf,
-  type CleanIpMap,
   type Cdn,
   type Config,
   type DomainSet,
@@ -44,8 +42,8 @@ export interface BridgeView {
     fingerprint: string;
     xhttpMode: string;
   };
-  /** آی‌پی تمیز انتخاب‌شده روی بریج برای هر (CDN، پروتکل)؛ خالی = address/domain. */
-  cleanIps?: CleanIpMap;
+  /** آی‌پی تمیز مشترک همه‌ی CDNها و پروتکل‌های بریج؛ خالی = address/domain. */
+  cleanIp?: string;
 }
 
 /** تعریف بالانسر برای بخش routing.balancers در Xray. */
@@ -244,7 +242,7 @@ export function bridgeTag(bridgeId: string, cdn: Cdn, proto: Proto) {
 /** اوتباند VLESS با reverse (برای ریورس بریج به پورتال). */
 function reverseOutbound(b: BridgeView, cdn: Cdn, proto: Proto, revTag: string, outTag: string): J {
   const d = b.cdn.providers[cdn];
-  const clean = cleanIpOf(b.cleanIps, cdn, proto);
+  const clean = (b.cleanIp ?? "").trim();
   return {
     tag: outTag,
     protocol: "vless",

@@ -2,52 +2,50 @@
 
 import { assertAdmin } from "@/lib/auth";
 import { getConfig, listBridges } from "@/lib/store";
-import { CDNS, PROTOS, type Cdn, type Proto } from "@/lib/types";
+import { CDNS, type Cdn } from "@/lib/types";
 import {
-  clearCleanIps,
-  deleteCleanIp,
+  clearAllCleanIps,
+  deleteCleanIpRows,
+  getCleanMaxPing,
   getScan,
-  listCleanIps,
-  pingCleanIps,
+  listCleanIpSummaries,
   startScan,
-  type CleanIp,
-  type CleanPingRow,
+  verifyCleanIps,
+  type CleanIpSummary,
   type ScanJob,
+  type VerifyCleanIpsResult,
 } from "@/lib/cleanips";
-import { PING_MODES, type PingMode } from "@/lib/routing";
+import { cleanTick } from "@/lib/cleanmon";
+import { pushReports } from "@/lib/bridgereport";
 
 export interface CleanIpsData {
   role: "iran" | "kharej";
   bridges: { id: string; name: string }[];
-  items: CleanIp[];
+  items: CleanIpSummary[];
+  maxPingMs: number;
 }
 
-export async function getCleanIpsAction(
-  cdn: Cdn,
-  proto: Proto,
-): Promise<{ ok: boolean; data?: CleanIpsData; error?: string }> {
+export async function getCleanIpsAction(): Promise<{ ok: boolean; data?: CleanIpsData; error?: string }> {
   await assertAdmin();
   const cfg = await getConfig();
+  const maxPingMs = await getCleanMaxPing();
   if (cfg.role !== "kharej") {
-    return { ok: true, data: { role: "iran", bridges: [], items: [] } };
+    return { ok: true, data: { role: "iran", bridges: [], items: [], maxPingMs } };
   }
-  if (!CDNS.includes(cdn)) return { ok: false, error: "CDN نامعتبر است." };
-  if (!PROTOS.includes(proto)) return { ok: false, error: "پروتکل نامعتبر است." };
   const bridges = (await listBridges()).map((b) => ({ id: b.id, name: b.name }));
-  const items = await listCleanIps(cdn, proto);
-  return { ok: true, data: { role: "kharej", bridges, items } };
+  const items = await listCleanIpSummaries();
+  return { ok: true, data: { role: "kharej", bridges, items, maxPingMs } };
 }
 
 export async function startScanAction(
   bridgeId: string,
-  cdn: Cdn,
-  proto: Proto,
   count: number,
+  maxPingMs?: number,
 ): Promise<{ ok: boolean; error?: string; jobId?: string }> {
   await assertAdmin();
   const cfg = await getConfig();
   if (cfg.role !== "kharej") return { ok: false, error: "این کار فقط روی سرور خارج (بریج) انجام می‌شود." };
-  return startScan(bridgeId, cdn, proto, count);
+  return startScan(bridgeId, count, maxPingMs);
 }
 
 export interface ScanProgressView {
@@ -57,6 +55,7 @@ export interface ScanProgressView {
   tested: number;
   passed: number;
   count: number;
+  maxPingMs: number;
   error?: string;
   startedAt: number;
   doneAt: number;
@@ -68,6 +67,12 @@ export async function getScanProgressAction(
   await assertAdmin();
   const j: ScanJob | null = getScan(jobId);
   if (!j) return { ok: false, error: "این اسکن پیدا نشد یا منقضی شده است." };
+  if (!j.running && !j.reevaluated) {
+    j.reevaluated = true;
+    // پس از پایان اسکن، انتخاب خودکار/مانیتور آی‌پی تمیز بلافاصله به‌روزرسانی می‌شود.
+    await cleanTick().catch(() => undefined);
+    void pushReports().catch(() => undefined);
+  }
   return {
     ok: true,
     data: {
@@ -77,6 +82,7 @@ export async function getScanProgressAction(
       tested: j.tested,
       passed: j.passed,
       count: j.count,
+      maxPingMs: j.maxPingMs,
       error: j.error,
       startedAt: j.startedAt,
       doneAt: j.doneAt,
@@ -84,36 +90,31 @@ export async function getScanProgressAction(
   };
 }
 
-export async function deleteCleanIpAction(ip: string, cdn: Cdn, proto: Proto): Promise<{ ok: boolean }> {
+export async function deleteCleanIpAction(ip: string, cdn?: Cdn): Promise<{ ok: boolean }> {
   await assertAdmin();
   const cfg = await getConfig();
   if (cfg.role !== "kharej") return { ok: false };
-  if (!CDNS.includes(cdn) || !PROTOS.includes(proto)) return { ok: false };
-  await deleteCleanIp(String(ip), cdn, proto);
+  if (cdn && !CDNS.includes(cdn)) return { ok: false };
+  await deleteCleanIpRows(String(ip), cdn);
   return { ok: true };
 }
 
-export async function clearCleanIpsAction(cdn: Cdn, proto: Proto): Promise<{ ok: boolean }> {
+export async function clearCleanIpsAction(): Promise<{ ok: boolean }> {
   await assertAdmin();
   const cfg = await getConfig();
   if (cfg.role !== "kharej") return { ok: false };
-  if (!CDNS.includes(cdn) || !PROTOS.includes(proto)) return { ok: false };
-  await clearCleanIps(cdn, proto);
+  await clearAllCleanIps();
   return { ok: true };
 }
 
-export async function pingCleanIpsAction(
-  cdn: Cdn,
-  proto: Proto,
-  mode: PingMode,
-): Promise<{ ok: boolean; data?: CleanPingRow[]; error?: string }> {
+export async function verifyCleanIpsAction(bridgeId: string): Promise<{ ok: boolean; error?: string; data?: VerifyCleanIpsResult }> {
   await assertAdmin();
   const cfg = await getConfig();
   if (cfg.role !== "kharej") return { ok: false, error: "این کار فقط روی سرور خارج (بریج) انجام می‌شود." };
-  if (!CDNS.includes(cdn)) return { ok: false, error: "CDN نامعتبر است." };
-  if (!PROTOS.includes(proto)) return { ok: false, error: "پروتکل نامعتبر است." };
-  if (!(PING_MODES as readonly string[]).includes(mode)) return { ok: false, error: "حالت تست نامعتبر است." };
-  const r = await pingCleanIps(cdn, proto, mode);
-  if (r.error) return { ok: false, error: r.error };
-  return { ok: true, data: r.rows };
+  const r = await verifyCleanIps(bridgeId);
+  if (r.ok) {
+    await cleanTick().catch(() => undefined);
+    void pushReports().catch(() => undefined);
+  }
+  return r.ok ? { ok: true, data: r } : { ok: false, error: r.error };
 }

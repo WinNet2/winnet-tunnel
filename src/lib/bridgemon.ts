@@ -124,6 +124,9 @@ export async function deleteBridgeMon(bid: string) {
   await deleteSetting(`bmon:${bid}`);
   await deleteSetting(`cip:${bid}`);
   await deleteSetting(`cipauto:${bid}`);
+  for (const k of ["cipstate", "cipconf", "cipinfo", "cipblack", "ciplock", "ciplast", "cdnconf", "protoconf"]) {
+    await deleteSetting(`${k}:${bid}`).catch(() => undefined);
+  }
   dropReportLink(bid);
   dropRt(bid);
 }

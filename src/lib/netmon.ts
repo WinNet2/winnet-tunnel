@@ -1,5 +1,5 @@
 import https from "node:https";
-import { addEvent, getConfig, listBridges, type BridgeRow } from "./store";
+import { addEvent, getConfig, getSetting, listBridges, setSetting, type BridgeRow } from "./store";
 import { isLive, sh } from "./system";
 import { dropSuggestions, publishSuggestion } from "./tgbot";
 import { bridgeProtos, bridgeProviders, connectAddress, hostOf, sniOf } from "./xray";
@@ -10,6 +10,48 @@ const FAIL_TO_DOWN = 3;
 const OK_TO_UP = 3;
 const COOLDOWN = 600_000;
 const INTERVAL = 30_000;
+
+/** تنظیمات هوشمند سوئیچ خودکار CDN (پیش‌فرض‌ها همان ارزیابی فعلی هستند). */
+export interface CdnSettings {
+  /** تعداد شکست پیاپی برای قطعی‌شدن CDN (پیش‌فرض ۳). */
+  failRounds: number;
+  /** تعداد موفقیت پیاپی برای بازگشت CDN (پیش‌فرض ۳). */
+  recoverRounds: number;
+  /** حداقل فاصله‌ی بین دو سوئیچ (دقیقه؛ پیش‌فرض ۱۰). */
+  cooldownMin: number;
+}
+
+export const DEFAULT_CDN_SETTINGS: CdnSettings = { failRounds: FAIL_TO_DOWN, recoverRounds: OK_TO_UP, cooldownMin: COOLDOWN / 60_000 };
+
+function cdnSettingInt(v: unknown, fallback: number, min: number, max: number): number {
+  if (v === undefined || v === null || v === "") return fallback;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+export function normalizeCdnSettings(raw: unknown): CdnSettings {
+  const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  return {
+    failRounds: cdnSettingInt(o.failRounds, DEFAULT_CDN_SETTINGS.failRounds, 1, 10),
+    recoverRounds: cdnSettingInt(o.recoverRounds, DEFAULT_CDN_SETTINGS.recoverRounds, 1, 10),
+    cooldownMin: cdnSettingInt(o.cooldownMin, DEFAULT_CDN_SETTINGS.cooldownMin, 0, 1440),
+  };
+}
+
+const cdnSettingsKey = (bid: string) => `cdnconf:${bid}`;
+
+export async function getCdnSettings(bid: string): Promise<CdnSettings> {
+  return normalizeCdnSettings(await getSetting<unknown>(cdnSettingsKey(bid), {}));
+}
+
+export async function saveCdnSettings(bid: string, patch: unknown): Promise<CdnSettings> {
+  const cur = await getCdnSettings(bid);
+  const p = patch && typeof patch === "object" ? (patch as Record<string, unknown>) : {};
+  const next = normalizeCdnSettings({ ...cur, ...p });
+  await setSetting(cdnSettingsKey(bid), next);
+  return next;
+}
 
 export const CHALLENGE_HINT =
   "به تست‌ها چالش امنیتی (cf-mitigated) می‌دهد؛ وضعیت واقعی قابل تشخیص نیست و سوئیچی انجام نمی‌شود. در پنل Cloudflare گزینه‌ی Bot Fight Mode را خاموش کنید یا برای دامنه قانون Skip بسازید (راهنما بالای همین بخش).";
@@ -201,7 +243,7 @@ const readyCdns = (b: BridgeRow): Cdn[] => bridgeProviders(b.cdn).filter((c) => 
  * تصمیم سوئیچ CDN یک بریج روی پورتال (ایران).
  * تنظیم نهایی در bmon همان بریج ذخیره می‌شود و بریج در گزارش بعدی آن را می‌گیرد.
  */
-async function cdnDecide(b: BridgeRow, provs: Cdn[], mon: BridgeMonCfg) {
+async function cdnDecide(b: BridgeRow, provs: Cdn[], mon: BridgeMonCfg, settings: CdnSettings) {
   const rt = rtOf(b.id);
   const cur = mon.cdnOverride;
   const isDown = (c: Cdn) => !!rt.cdn.get(c)?.down;
@@ -243,8 +285,8 @@ async function cdnDecide(b: BridgeRow, provs: Cdn[], mon: BridgeMonCfg) {
 
   const active = provs.filter((c) => !cur.includes(c));
   const fullDown = active.length > 0 && active.every(isDown);
-  if (!fullDown && Date.now() - rt.lastCdnSwitch < COOLDOWN) {
-    rt.cdnNote = "تغییر لازم است؛ تا ۱۰ دقیقه بعد از آخرین سوئیچ صبر می‌شود مگر قطع کامل CDN.";
+  if (!fullDown && settings.cooldownMin > 0 && Date.now() - rt.lastCdnSwitch < settings.cooldownMin * 60_000) {
+    rt.cdnNote = `تغییر لازم است؛ تا ${settings.cooldownMin} دقیقه بعد از آخرین سوئیچ صبر می‌شود مگر قطع کامل CDN.`;
     return;
   }
   rt.lastCdnSwitch = Date.now();
@@ -264,6 +306,7 @@ async function cdnDecide(b: BridgeRow, provs: Cdn[], mon: BridgeMonCfg) {
 /** یک بار ارزیابی CDNهای یک بریج از پورتال. */
 async function cdnTickBridge(b: BridgeRow) {
   const mon = await getBridgeMon(b.id);
+  const settings = await getCdnSettings(b.id);
   const rt = rtOf(b.id);
   const protos = bridgeProtos(b.cdn);
   const proto: Proto | undefined = mon.protoActive && protos.includes(mon.protoActive) ? mon.protoActive : protos[0];
@@ -301,8 +344,8 @@ async function cdnTickBridge(b: BridgeRow) {
       const fails = r.ok ? 0 : (prev?.fails ?? 0) + 1;
       const oks = r.ok ? (prev?.oks ?? 0) + 1 : 0;
       let down = prev?.down ?? false;
-      if (!down && fails >= FAIL_TO_DOWN) down = true;
-      else if (down && oks >= OK_TO_UP) down = false;
+      if (!down && fails >= settings.failRounds) down = true;
+      else if (down && oks >= settings.recoverRounds) down = false;
       const st: CdnState = { cdn: c, code: r.code, ok: r.ok, down, blocked: false, latencyMs: r.ms, fails, oks, checkedAt: Date.now() };
       rt.cdn.set(c, st);
       if (prev?.blocked) void addEvent("ok", "cdn", `بریج «${b.name}»: چالش امنیتی CDN «${CDN_LABEL[c]}» برطرف شد`);
@@ -317,7 +360,7 @@ async function cdnTickBridge(b: BridgeRow) {
     await dropSuggestions("cdn", b.id);
     return;
   }
-  await cdnDecide(b, provs, mon);
+  await cdnDecide(b, provs, mon, settings);
 }
 
 /** ارزیابی همه‌ی بریج‌های پورتال. */

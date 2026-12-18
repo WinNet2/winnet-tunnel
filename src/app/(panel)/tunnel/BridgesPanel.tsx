@@ -6,6 +6,7 @@ import { Icon, Spinner, Switch, useUI } from "@/components/ui";
 import Pager, { SlidePage } from "@/components/Pager";
 import CdnMonitor from "./CdnMonitor";
 import CleanIpPicker from "./CleanIpPicker";
+import { onCleanIpsChanged } from "@/lib/clean-sync";
 const PER_PAGE = 4;
 export default function BridgesPanel() {
     const { notify, confirm, toast } = useUI();
@@ -32,6 +33,7 @@ export default function BridgesPanel() {
         const t = setInterval(load, 10000);
         return () => clearInterval(t);
     }, [load]);
+    useEffect(() => onCleanIpsChanged(() => void load()), [load]);
     if (!d)
         return <div className="skeleton h-40"/>;
     const onBridge = d.role === "kharej";
@@ -103,7 +105,7 @@ export default function BridgesPanel() {
     const pages = Math.max(1, Math.ceil(d.bridges.length / PER_PAGE));
     const cur = Math.min(page, pages - 1);
     const items = d.bridges.slice(cur * PER_PAGE, cur * PER_PAGE + PER_PAGE);
-    return (<div className="space-y-4">
+    return (<div className="min-w-0 space-y-4">
       {onBridge && (<div className="glass-flat p-4 sm:p-5">
           <div className="mb-2 flex items-center gap-2 font-bold"><Icon name="link" size={16} className="text-cyan-300"/>{" " + i18nT("\u0627\u0641\u0632\u0648\u062F\u0646 \u0628\u0631\u06CC\u062C \u062C\u062F\u06CC\u062F")}</div>
           <textarea className="field ltr min-h-20" dir="ltr" placeholder="WNT2.eyJ2Ijo0LC..." value={text} onChange={(e) => setText(e.target.value)}/>
@@ -115,8 +117,8 @@ export default function BridgesPanel() {
 
       {d.bridges.length === 0 ? (<p className="text-sm text-slate-500">{i18nT("\u0647\u0646\u0648\u0632 \u0628\u0631\u06CC\u062C\u06CC \u0627\u0636\u0627\u0641\u0647 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.")}</p>) : (<>
           <SlidePage k={cur}>
-            <div className="space-y-2">
-              {items.map((b) => (<details key={b.id} className="glass group p-4">
+            <div className="min-w-0 space-y-2">
+              {items.map((b) => (<details key={b.id} className="glass group min-w-0 max-w-full overflow-hidden p-4">
                   <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3">
                     <span className="flex items-center gap-2">
                       <Icon name="link" size={16} className="text-violet-300"/>
@@ -127,7 +129,7 @@ export default function BridgesPanel() {
                       {b.portalRevoked ? (<span className="badge badge-bad"><span className="dot"/>{i18nT("\u0628\u0627\u0637\u0644\u200C\u0634\u062F\u0647 \u062F\u0631 \u067E\u0648\u0631\u062A\u0627\u0644")}</span>) : (<span className={`badge ${b.live ? "badge-ok" : "badge-mute"}`}><span className="dot"/>{b.live ? i18nT("\u0632\u0646\u062F\u0647") : i18nT("\u0628\u062F\u0648\u0646 \u0622\u0645\u0627\u0631")}</span>)}
                     </span>
                   </summary>
-                  <div className="mt-4 space-y-4 border-t border-white/[0.06] pt-4">
+                  <div className="mt-4 min-w-0 space-y-4 border-t border-white/[0.06] pt-4">
                     {onBridge && (<div className="glass-flat flex flex-wrap items-center justify-between gap-3 p-3">
                         <button className="btn btn-sm" disabled={!!busy} onClick={() => pullConfig(b.id)}>
                           {busy === "pull" + b.id ? <Spinner size={14}/> : <Icon name="refresh" size={14}/>}{" " + i18nT("\u0627\u067E\u062F\u06CC\u062A \u062A\u0646\u0638\u06CC\u0645\u0627\u062A CDN \u0648 \u067E\u0631\u0648\u062A\u06A9\u0644 \u0627\u0632 \u067E\u0648\u0631\u062A\u0627\u0644") + " "}</button>

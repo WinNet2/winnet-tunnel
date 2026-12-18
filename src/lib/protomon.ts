@@ -1,4 +1,4 @@
-import { addEvent, getConfig, listBridges, type BridgeRow } from "./store";
+import { addEvent, getConfig, getSetting, listBridges, setSetting, type BridgeRow } from "./store";
 import { getTunnelUse } from "./monitor";
 import { isLive } from "./system";
 import { dropSuggestions, publishSuggestion } from "./tgbot";
@@ -20,6 +20,56 @@ const CONFIRM_N = 3;
 const SWITCH_COOLDOWN = 600_000;
 const BETTER = 0.8;
 const MIN_GAIN_MS = 10;
+
+/** تنظیمات هوشمند سوئیچ خودکار پروتکل (پیش‌فرض‌ها همان ارزیابی فعلی هستند). */
+export interface ProtoSettings {
+  /** درصد سریع‌تر بودن کاندید از پروتکل فعلی (پیش‌فرض ۲۰). */
+  betterPct: number;
+  /** حداقل اختلاف پینگ به میلی‌ثانیه (پیش‌فرض ۱۰). */
+  minGainMs: number;
+  /** تعداد راندهای پیاپی تأیید (پیش‌فرض ۳). */
+  confirmRounds: number;
+  /** حداقل فاصله‌ی بین دو سوئیچ (دقیقه؛ پیش‌فرض ۱۰). */
+  cooldownMin: number;
+}
+
+export const DEFAULT_PROTO_SETTINGS: ProtoSettings = {
+  betterPct: Math.round((1 - BETTER) * 100),
+  minGainMs: MIN_GAIN_MS,
+  confirmRounds: CONFIRM_N,
+  cooldownMin: SWITCH_COOLDOWN / 60_000,
+};
+
+function protoSettingInt(v: unknown, fallback: number, min: number, max: number): number {
+  if (v === undefined || v === null || v === "") return fallback;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+export function normalizeProtoSettings(raw: unknown): ProtoSettings {
+  const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  return {
+    betterPct: protoSettingInt(o.betterPct, DEFAULT_PROTO_SETTINGS.betterPct, 1, 90),
+    minGainMs: protoSettingInt(o.minGainMs, DEFAULT_PROTO_SETTINGS.minGainMs, 0, 1000),
+    confirmRounds: protoSettingInt(o.confirmRounds, DEFAULT_PROTO_SETTINGS.confirmRounds, 1, 10),
+    cooldownMin: protoSettingInt(o.cooldownMin, DEFAULT_PROTO_SETTINGS.cooldownMin, 0, 1440),
+  };
+}
+
+const protoSettingsKey = (bid: string) => `protoconf:${bid}`;
+
+export async function getProtoSettings(bid: string): Promise<ProtoSettings> {
+  return normalizeProtoSettings(await getSetting<unknown>(protoSettingsKey(bid), {}));
+}
+
+export async function saveProtoSettings(bid: string, patch: unknown): Promise<ProtoSettings> {
+  const cur = await getProtoSettings(bid);
+  const p = patch && typeof patch === "object" ? (patch as Record<string, unknown>) : {};
+  const next = normalizeProtoSettings({ ...cur, ...p });
+  await setSetting(protoSettingsKey(bid), next);
+  return next;
+}
 const SHORT: Record<Proto, string> = { ws: "WebSocket", httpupgrade: "HTTPUpgrade", xhttp: "XHTTP" };
 
 interface Run {
@@ -66,7 +116,7 @@ function pickCdn(b: BridgeRow, mon: BridgeMonCfg): Cdn | null {
  * تصمیم سوئیچ پروتکل یک بریج روی پورتال (ایران).
  * تنظیم نهایی در bmon همان بریج ذخیره می‌شود و بریج در گزارش بعدی آن را می‌گیرد.
  */
-async function protoDecide(b: BridgeRow, protos: Proto[], mon: BridgeMonCfg) {
+async function protoDecide(b: BridgeRow, protos: Proto[], mon: BridgeMonCfg, settings: ProtoSettings) {
   const rt = rtOf(b.id);
   const tag = `بریج «${b.name}»: `;
   const st = (p: Proto) => rt.proto.get(p);
@@ -99,14 +149,14 @@ async function protoDecide(b: BridgeRow, protos: Proto[], mon: BridgeMonCfg) {
   }
   const bestLat = st(best)!.latencyMs!;
   const curDead = current !== null && curLat === null;
-  const better = best !== current && (current === null || curLat === null || (bestLat < curLat * BETTER && curLat - bestLat >= MIN_GAIN_MS));
+  const better = best !== current && (current === null || curLat === null || (bestLat < curLat * (1 - settings.betterPct / 100) && curLat - bestLat >= settings.minGainMs));
 
   if (!better) {
     rt.protoPending = null;
     rt.protoNote =
       best === current
         ? `${SHORT[current]} (میانه‌ی ۳ نمونه: ${curTxt}) همین الان بهترین گزینه است.`
-        : `${current ? SHORT[current] : "پروتکل فعلی"} (${curTxt}) نگه داشته شد؛ ${SHORT[best]} (${bestLat} ms) به‌اندازه‌ی کافی بهتر نیست (حداقل ۲۰٪ و ${MIN_GAIN_MS} ms).`;
+        : `${current ? SHORT[current] : "پروتکل فعلی"} (${curTxt}) نگه داشته شد؛ ${SHORT[best]} (${bestLat} ms) به‌اندازه‌ی کافی بهتر نیست (حداقل ${settings.betterPct}٪ و ${settings.minGainMs} ms).`;
     await dropSuggestions("proto", b.id);
     if (mon.protoSuggest) await saveBridgeMon(b.id, { protoSuggest: null });
     return;
@@ -116,7 +166,7 @@ async function protoDecide(b: BridgeRow, protos: Proto[], mon: BridgeMonCfg) {
   // فقط وقتی هیچ کاندیدی شرط را ندارد (بالاتر) صفر می‌شود.
   const rounds = (rt.protoPending?.rounds ?? 0) + 1;
   rt.protoPending = { cand: best, rounds };
-  const need = curDead ? 1 : CONFIRM_N;
+  const need = curDead ? 1 : settings.confirmRounds;
   const curLabel = current ? SHORT[current] : "پروتکل فعلی";
 
   if (rounds < need) {
@@ -139,8 +189,8 @@ async function protoDecide(b: BridgeRow, protos: Proto[], mon: BridgeMonCfg) {
 
   // سوئیچ خودکار: بعد از ۳ راند تأییدشده؛ اگر پروتکل فعلی قطع باشد یک راند کافی است.
   await dropSuggestions("proto", b.id);
-  if (!curDead && Date.now() - (LAST.get(b.id) ?? 0) < SWITCH_COOLDOWN) {
-    rt.protoNote = `${SHORT[best]} (${bestLat} ms) در ${rounds} راند پیاپی بهتر است؛ تا ۱۰ دقیقه بعد از آخرین سوئیچ صبر می‌شود مگر قطع کامل پروتکل.`;
+  if (!curDead && settings.cooldownMin > 0 && Date.now() - (LAST.get(b.id) ?? 0) < settings.cooldownMin * 60_000) {
+    rt.protoNote = `${SHORT[best]} (${bestLat} ms) در ${rounds} راند پیاپی بهتر است؛ تا ${settings.cooldownMin} دقیقه بعد از آخرین سوئیچ صبر می‌شود مگر قطع کامل پروتکل.`;
     return;
   }
 
@@ -167,6 +217,7 @@ async function protoTickBridge(b: BridgeRow) {
     return;
   }
   const mon = await getBridgeMon(b.id);
+  const settings = await getProtoSettings(b.id);
   const cdn = pickCdn(b, mon);
   if (!cdn) return;
 
@@ -208,7 +259,7 @@ async function protoTickBridge(b: BridgeRow) {
     await dropSuggestions("proto", b.id);
     return;
   }
-  await protoDecide(b, protos, mon);
+  await protoDecide(b, protos, mon, settings);
 }
 
 /** ارزیابی پروتکل‌های CDN تانل برای همه‌ی بریج‌ها روی پورتال. */

@@ -1,4 +1,4 @@
-@import "tailwindcss";
+﻿@import "tailwindcss";
 
 @font-face {
   font-family: "Vazirmatn";
@@ -1805,3 +1805,46 @@ details[open] > summary::after { transform: rotate(180deg); }
   .auth-top { padding-block: 0.3rem 0.45rem; }
 }
 
+
+
+/* ───── Header uptime, service buttons and browser notifications ───── */
+.app-content, .glass, .glass-flat { min-width: 0; }
+.app-uptime {
+  display: inline-flex; align-items: center; min-width: 0; white-space: nowrap;
+  color: #9a9aa7; font-size: 0.62rem; font-variant-numeric: tabular-nums;
+}
+.app-uptime-compact { display: none; }
+.app-head-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.3rem;
+  height: 2.1rem; padding: 0 0.55rem; border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 0.55rem; background: rgba(255, 255, 255, 0.025); color: #b4b4c0;
+  font-size: 0.68rem; font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.app-head-btn:hover:not(:disabled) { background: rgba(139, 124, 246, 0.12); border-color: rgba(139, 124, 246, 0.28); color: #ece9ff; }
+.app-head-btn:disabled { opacity: 0.55; cursor: wait; }
+.notif-browser {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem;
+  padding: 0.55rem 0.75rem; border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+  background: rgba(139, 124, 246, 0.05); color: #a7a7b6; font-size: 0.64rem; line-height: 1.7;
+}
+.notif-browser-on { display: inline-flex; align-items: center; gap: 0.35rem; color: #86efac; }
+.badge { max-width: 100%; }
+.badge-wrap { white-space: normal !important; overflow-wrap: anywhere; text-align: start; }
+details > summary { min-width: 0; }
+@media (max-width: 900px) {
+  .app-uptime-full { display: none; }
+  .app-uptime-compact { display: inline; }
+  .app-uptime { max-width: 8.4rem; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (max-width: 720px) {
+  .app-topbar-inner { gap: 0.3rem; padding-inline: 0.45rem; }
+  .app-topbar-actions { gap: 0.25rem; }
+  .app-brand { gap: 0.45rem; }
+  .app-brand-name { font-size: 0.86rem; }
+  .app-head-btn { width: 1.9rem; height: 2rem; padding: 0; }
+  .app-head-btn-label { display: none; }
+  .app-topbar-actions .notif-btn { width: 1.9rem; height: 1.9rem; }
+  .app-uptime { max-width: 5.6rem; font-size: 0.5rem; }
+  .app-mobile-head .app-brand-sub { display: none; }
+}

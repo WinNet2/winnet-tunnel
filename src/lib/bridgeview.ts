@@ -1,10 +1,11 @@
 import { bridgeLive } from "./monitor";
 import { getBridgeMon } from "./bridgemon";
 import { getReportLink, isPortalRevoked } from "./bridgemon";
-import { cdnViewOf } from "./netmon";
-import { protoViewOf } from "./protomon";
-import { getSetting, listBridges } from "./store";
-import { CDNS, CDN_LABEL, PROTOS, normalizeCleanIpMap, type CleanIpMap, type Cdn, type Proto } from "./types";
+import { cdnViewOf, getCdnSettings, type CdnSettings } from "./netmon";
+import { getProtoSettings, protoViewOf, type ProtoSettings } from "./protomon";
+import { getEffectiveCleanIp } from "./cleanips";
+import { listBridges } from "./store";
+import { CDNS, CDN_LABEL, PROTOS, type Cdn, type Proto } from "./types";
 
 export interface BridgeProviderView {
   cdn: Cdn;
@@ -30,6 +31,7 @@ export interface BridgeMonView {
     providers: BridgeProviderView[];
     states: ReturnType<typeof cdnViewOf>["states"];
     note: string;
+    settings: CdnSettings;
   };
   proto: {
     autoSwitch: boolean;
@@ -40,9 +42,10 @@ export interface BridgeMonView {
     flags: Record<Proto, boolean>;
     states: ReturnType<typeof protoViewOf>["states"];
     note: string;
+    settings: ProtoSettings;
   };
-  /** آی‌پی تمیز انتخاب‌شده‌ی بریج برای هر (CDN، پروتکل). */
-  cleanIps: CleanIpMap;
+  /** آی‌پی تمیز مشترک فعلی بریج برای همه‌ی CDNها و پروتکل‌ها. */
+  cleanIp: string;
   live: boolean;
   /** روی بریج: پورتال گزارش این بریج را رد کرده (لوکیشن حذف شده یا UUID چرخیده). */
   portalRevoked?: boolean;
@@ -89,6 +92,7 @@ export async function buildBridgeViews(): Promise<BridgeMonView[]> {
         }),
         states: cv.states,
         note: cv.note,
+        settings: await getCdnSettings(b.id),
       },
       proto: {
         autoSwitch: m.protoAuto,
@@ -98,8 +102,9 @@ export async function buildBridgeViews(): Promise<BridgeMonView[]> {
         flags,
         states: pv.states,
         note: pv.note,
+        settings: await getProtoSettings(b.id),
       },
-      cleanIps: normalizeCleanIpMap(await getSetting<unknown>(`cip:${b.id}`, {})),
+      cleanIp: await getEffectiveCleanIp(b.id),
       live: !!bridgeLive(b.id) && !revoked,
       portalRevoked: revoked,
       portalMessage: revoked ? link?.message : undefined,

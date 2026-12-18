@@ -97,6 +97,9 @@ interface Ctx {
     markRead: () => void;
     approvePending: (id: string) => void;
     rejectPending: (id: string) => void;
+    /** Browser (Windows/Android/iOS) system notification permission and request. */
+    notifPerm: NotificationPermission | "unsupported";
+    enableBrowserNotif: () => Promise<void>;
 }
 const UICtx = createContext<Ctx | null>(null);
 export const useUI = () => {
@@ -115,6 +118,38 @@ const SILENT_MS = 15000;
 const SEEN_LS = "wnt:alerts:seen";
 const QUIET_LS = "wnt:alerts:quiet";
 const BELL_SEEN_LS = "wnt:notif:seen";
+/** Show a system notification (Windows/Android/iOS) for background events. */
+async function showBrowserNotification(title: string, body: string, tag: string): Promise<void> {
+    if (typeof window === "undefined" || typeof Notification === "undefined" || Notification.permission !== "granted")
+        return;
+    const opts: NotificationOptions = {
+        body,
+        tag,
+        icon: "/icons/icon-192.png",
+        badge: "/icons/icon-192.png",
+        data: { url: "/" },
+    };
+    try {
+        if ("serviceWorker" in navigator) {
+            const reg = await Promise.race<ServiceWorkerRegistration | null>([
+                navigator.serviceWorker.ready,
+                new Promise<null>((resolve) => setTimeout(() => resolve(null), 1200)),
+            ]);
+            if (reg) {
+                await reg.showNotification(title, opts);
+                return;
+            }
+        }
+        const n = new Notification(title, opts);
+        n.onclick = () => {
+            window.focus();
+            n.close();
+        };
+    }
+    catch {
+        /* browser may reject notifications when permission is missing */
+    }
+}
 function readNum(k: string): number | null {
     try {
         const v = Number(localStorage.getItem(k) || "");
@@ -168,6 +203,8 @@ export function UIProvider({ children }: {
     const [feed, setFeed] = useState<AlertEv[]>([]);
     const [unread, setUnread] = useState(0);
     const [hidden, setHidden] = useState<Set<string>>(new Set());
+    const [notifPerm, setNotifPerm] = useState<NotificationPermission | "unsupported">("default");
+    const notifPermRef = useRef<NotificationPermission | "unsupported">("default");
     const [acting, setActing] = useState<string | null>(null);
     const [dlg, setDlg] = useState<(ConfirmOpts & {
         resolve: (v: boolean) => void;
@@ -177,6 +214,26 @@ export function UIProvider({ children }: {
     const busy = useRef(false);
     const lastNotifyAt = useRef(0);
     const drainRef = useRef<((n?: number) => void) | null>(null);
+    useEffect(() => {
+        const p = typeof Notification === "undefined" ? "unsupported" : Notification.permission;
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setNotifPerm(p);
+        notifPermRef.current = p;
+    }, []);
+    const enableBrowserNotif = useCallback(async () => {
+        if (typeof Notification === "undefined")
+            return;
+        try {
+            const p = await Notification.requestPermission();
+            setNotifPerm(p);
+            notifPermRef.current = p;
+            if (p === "granted")
+                void showBrowserNotification("WinNet Tunnel", i18nT("اعلان مرورگر فعال شد."), "winnet-enabled");
+        }
+        catch {
+            /* permission request rejected */
+        }
+    }, []);
     const dismiss = useCallback((id: number) => {
         setToasts((t) => t.map((x) => (x.id === id ? { ...x, leaving: true } : x)));
         setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), EXIT_MS);
@@ -299,6 +356,15 @@ export function UIProvider({ children }: {
                                 : "info";
                     toast(maxKind, i18nTV("\u27E60\u27E7 \u0631\u0648\u06CC\u062F\u0627\u062F \u062C\u062F\u06CC\u062F", fresh.length));
                 }
+                if (notifPermRef.current === "granted") {
+                    for (const e of fresh.slice(0, 3)) {
+                        void showBrowserNotification(
+                            `WinNet Tunnel${e.scope ? ` · ${e.scope}` : ""}`,
+                            runtimeT(e.message),
+                            `winnet-${e.id}`,
+                        );
+                    }
+                }
             }
             const next = Math.max(cur, d.maxId);
             lastId.current = next;
@@ -356,7 +422,7 @@ export function UIProvider({ children }: {
         dlg?.resolve(v);
         setDlg(null);
     }
-    return (<UICtx.Provider value={{ toast, confirm, notify, feed, pending, unread, markRead, approvePending: (id) => void approve(id), rejectPending: (id) => void reject(id) }}>
+    return (<UICtx.Provider value={{ toast, confirm, notify, feed, pending, unread, markRead, approvePending: (id) => void approve(id), rejectPending: (id) => void reject(id), notifPerm, enableBrowserNotif }}>
       {children}
       <div className="toast-stack" aria-live="polite">
         {visible.map((p) => (<SuggestCard key={p.id} p={p} busy={acting === p.id} onApprove={() => approve(p.id)} onReject={() => reject(p.id)} onHide={() => hide(p.id)}/>))}

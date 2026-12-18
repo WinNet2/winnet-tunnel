@@ -32,3 +32,16 @@ self.addEventListener("fetch", (event) => {
     }
   })());
 });
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const client = all[0];
+    if (client) {
+      await client.focus();
+      return;
+    }
+    await self.clients.openWindow("/");
+  })());
+});

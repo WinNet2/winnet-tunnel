@@ -128,28 +128,3 @@ export const isHostLike = (s: string) => isIPv4(s) || isDomain(s) || /^[0-9a-f:]
 
 export const STATS_API_PORT = 10085;
 export const NODE_SOCKS_BASE = 10810;
-
-/** آی‌پی تمیز انتخاب‌شده‌ی بریج برای هر (CDN، پروتکل). */
-export type CleanIpMap = Partial<Record<Cdn, Partial<Record<Proto, string>>>>;
-
-/** نرمال‌سازی CleanIpMap از دیتابیس (حذف کلیدهای ناشناس و رشته‌های خالی). */
-export function normalizeCleanIpMap(raw: unknown): CleanIpMap {
-  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  const out: CleanIpMap = {};
-  for (const c of CDNS) {
-    const sub = o[c];
-    if (!sub || typeof sub !== "object") continue;
-    const m: Partial<Record<Proto, string>> = {};
-    for (const p of PROTOS) {
-      const v = (sub as Record<string, unknown>)[p];
-      if (typeof v === "string" && v.trim()) m[p] = v.trim();
-    }
-    if (Object.keys(m).length) out[c] = m;
-  }
-  return out;
-}
-
-/** خواندن آی‌پی تمیز یک (CDN، پروتکل) از روی CleanIpMap؛ نبود = رشته‌ی خالی. */
-export function cleanIpOf(m: CleanIpMap | null | undefined, c: Cdn, p: Proto): string {
-  return m?.[c]?.[p] ?? "";
-}

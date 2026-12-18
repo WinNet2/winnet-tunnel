@@ -1,5 +1,6 @@
-import { getSetting, listBridges } from "./store";
-import { normalizeCleanIpMap, type Config } from "./types";
+import { listBridges } from "./store";
+import { getEffectiveCleanIp } from "./cleanips";
+import type { Config } from "./types";
 import type { BridgeView } from "./xray";
 
 /** بریج‌های این سرور؛ اگر جدول خالی بود و بریج قدیمی در تنظیمات هست، همان استفاده می‌شود. */
@@ -8,8 +9,8 @@ export async function loadBridgeViews(cfg: Config): Promise<BridgeView[]> {
   if (rows.length) {
     const out: BridgeView[] = [];
     for (const b of rows) {
-      const cleanIps = normalizeCleanIpMap(await getSetting<unknown>(`cip:${b.id}`, {}));
-      out.push({ id: b.id, name: b.name, uuid: b.uuid, cdn: b.cdn, cleanIps });
+      const cleanIp = await getEffectiveCleanIp(b.id);
+      out.push({ id: b.id, name: b.name, uuid: b.uuid, cdn: b.cdn, cleanIp });
     }
     return out;
   }

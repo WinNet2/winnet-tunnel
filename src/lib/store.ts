@@ -288,5 +288,13 @@ export async function purgeNodes(ids: string[]): Promise<void> {
     await deleteSetting(`bmon:${id}`);
     await deleteSetting(`cip:${id}`);
     await deleteSetting(`cipauto:${id}`);
+    await deleteSetting(`cipstate:${id}`);
+    await deleteSetting(`cipconf:${id}`);
+    await deleteSetting(`cipinfo:${id}`);
+    await deleteSetting(`cipblack:${id}`);
+    await deleteSetting(`ciplock:${id}`);
+    await deleteSetting(`ciplast:${id}`);
+    await deleteSetting(`cdnconf:${id}`);
+    await deleteSetting(`protoconf:${id}`);
   }
 }

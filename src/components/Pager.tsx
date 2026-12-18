@@ -28,7 +28,7 @@ export function SlidePage({ k, dir = 1, children }: {
         const t = setTimeout(() => setAnim(false), 350);
         return () => clearTimeout(t);
     }, [k]);
-    return (<div key={String(k)} style={anim ? { animation: `${dir > 0 ? "wnSlideNext" : "wnSlidePrev"} .3s ease` } : undefined}>
+    return (<div key={String(k)} className="min-w-0" style={anim ? { animation: `${dir > 0 ? "wnSlideNext" : "wnSlidePrev"} .3s ease` } : undefined}>
       {children}
     </div>);
 }

@@ -1,75 +1,63 @@
 "use client";
 import { currentUiLang, i18nT, i18nTV } from "@/lib/i18n";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { clearCleanIpsAction, deleteCleanIpAction, getCleanIpsAction, getScanProgressAction, pingCleanIpsAction, startScanAction, type ScanProgressView, } from "@/app/clean-ips-actions";
+import {
+    clearCleanIpsAction,
+    deleteCleanIpAction,
+    getCleanIpsAction,
+    getScanProgressAction,
+    startScanAction,
+    verifyCleanIpsAction,
+    type ScanProgressView,
+} from "@/app/clean-ips-actions";
+import { broadcastCleanIpsChanged, onCleanIpsChanged } from "@/lib/clean-sync";
+import { runtimeT } from "@/lib/i18n-runtime";
 import { Empty, Icon, PageHeader, Spinner, useUI } from "@/components/ui";
-import { CDNS, CDN_LABEL, PROTOS, PROTO_LABEL, type Cdn, type Proto } from "@/lib/types";
-import type { PingMode } from "@/lib/routing";
+import { CDN_LABEL, PROTOS, type Cdn, type Proto } from "@/lib/types";
+import type { CleanIpSummary } from "@/lib/cleanips";
 const COUNT_OPTS = [20, 50, 100, 200];
-const PING_OPTIONS: {
-    mode: PingMode;
-    label: string;
-}[] = [
-    { mode: "tcp", label: "TCP" },
-    { mode: "http", label: "HTTP" },
-    { mode: "real", label: "Real" },
-];
-interface Item {
-    ip: string;
-    latencyMs: number | null;
-    code: number | null;
-    okAt: number;
-}
-interface PingRow {
-    ip: string;
-    ok: boolean;
-    ms: number | null;
-    code: number;
-    error?: string;
-}
+const PROTO_SHORT: Record<Proto, string> = { ws: "WebSocket", httpupgrade: "HTTPUpgrade", xhttp: "XHTTP" };
 export default function CleanIpsView() {
     const { toast, confirm } = useUI();
     const [role, setRole] = useState<"iran" | "kharej" | null>(null);
-    const [bridges, setBridges] = useState<{
-        id: string;
-        name: string;
-    }[]>([]);
-    const [items, setItems] = useState<Item[]>([]);
+    const [bridges, setBridges] = useState<{ id: string; name: string }[]>([]);
+    const [items, setItems] = useState<CleanIpSummary[]>([]);
     const [loaded, setLoaded] = useState(false);
     const [bridgeId, setBridgeId] = useState("");
-    const [cdn, setCdn] = useState<Cdn>("cloudflare");
-    const [proto, setProto] = useState<Proto>("ws");
     const [count, setCount] = useState<number>(50);
+    const [maxPing, setMaxPing] = useState(500);
+    const maxDirty = useRef(false);
     const [jobId, setJobId] = useState<string | null>(null);
     const [progress, setProgress] = useState<ScanProgressView | null>(null);
-    const [pingMode, setPingMode] = useState<PingMode>("real");
-    const [pingRows, setPingRows] = useState<PingRow[] | null>(null);
-    const [pingBusy, setPingBusy] = useState(false);
+    const [verifying, setVerifying] = useState(false);
     const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const busy = !!progress?.running;
     const load = useCallback(async (keepBridge = false) => {
-        const r = await getCleanIpsAction(cdn, proto);
+        const r = await getCleanIpsAction();
         if (!r.ok || !r.data) {
-            toast("error", r.error ?? i18nT("\u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F."));
+            toast("error", runtimeT(r.error ?? i18nT("بارگذاری ناموفق بود.")));
             return;
         }
         setRole(r.data.role);
         setBridges(r.data.bridges);
         setItems(r.data.items);
+        if (!maxDirty.current)
+            setMaxPing(r.data.maxPingMs);
+        setBridgeId((prev) => (prev && r.data!.bridges.some((b) => b.id === prev) ? prev : r.data!.bridges[0]?.id ?? ""));
+        void keepBridge;
         setLoaded(true);
-        if (r.data.bridges.length && (!keepBridge || !bridgeId)) {
-            setBridgeId((prev) => (r.data!.bridges.some((b) => b.id === prev) ? prev : r.data!.bridges[0].id));
-        }
-    }, [cdn, proto, bridgeId, toast]);
+    }, [toast]);
     useEffect(() => {
         // eslint-disable-next-line react-hooks/set-state-in-effect
         void load();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [cdn, proto]);
-    useEffect(() => {
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setPingRows(null);
-    }, [cdn, proto]);
+        const refresh = () => void load(true);
+        const off = onCleanIpsChanged(refresh);
+        const t = setInterval(refresh, 15000);
+        return () => {
+            off();
+            clearInterval(t);
+        };
+    }, [load]);
     useEffect(() => {
         if (!jobId)
             return;
@@ -84,10 +72,12 @@ export default function CleanIpsView() {
                     pollRef.current = null;
                 }
                 setJobId(null);
+                maxDirty.current = false;
                 if (r.data.error)
-                    toast("error", r.data.error);
+                    toast("error", runtimeT(r.data.error));
                 else
-                    toast("ok", i18nTV("\u0627\u0633\u06A9\u0646 \u062A\u0645\u0627\u0645 \u0634\u062F\u061B \u27E60\u27E7 \u0622\u06CC\u200C\u067E\u06CC \u062A\u0645\u06CC\u0632 \u067E\u06CC\u062F\u0627 \u0648 \u062B\u0628\u062A \u0634\u062F.", r.data.passed));
+                    toast("ok", i18nTV("اسکن تمام شد؛ ⟦0⟧ آی‌پی سالم (همه‌ی پروتکل‌ها) پیدا و ثبت شد.", r.data.passed));
+                broadcastCleanIpsChanged();
                 await load(true);
             }
         };
@@ -103,135 +93,129 @@ export default function CleanIpsView() {
     }, [jobId]);
     async function start() {
         if (!bridgeId) {
-            toast("error", i18nT("\u0628\u0631\u06CC\u062C \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F."));
+            toast("error", i18nT("بریج را انتخاب کنید."));
             return;
         }
-        const r = await startScanAction(bridgeId, cdn, proto, count);
+        const r = await startScanAction(bridgeId, count, maxPing);
         if (!r.ok || !r.jobId) {
-            toast("error", r.error ?? i18nT("\u0634\u0631\u0648\u0639 \u0627\u0633\u06A9\u0646 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F."));
+            toast("error", runtimeT(r.error ?? i18nT("شروع اسکن ناموفق بود.")));
             return;
         }
         setProgress(null);
         setJobId(r.jobId);
     }
-    async function ping() {
-        setPingBusy(true);
+    async function verify() {
+        if (!bridgeId)
+            return;
+        setVerifying(true);
         try {
-            const r = await pingCleanIpsAction(cdn, proto, pingMode);
-            if (r.ok && r.data) {
-                setPingRows(r.data);
-                await load(true);
+            const r = await verifyCleanIpsAction(bridgeId);
+            if (!r.ok || !r.data) {
+                toast("error", runtimeT(r.error ?? i18nT("تست ناموفق بود.")));
+                return;
             }
-            else
-                toast("error", r.error ?? i18nT("\u062A\u0633\u062A \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F."));
-        }
-        catch {
-            toast("error", i18nT("\u0627\u0631\u062A\u0628\u0627\u0637 \u0628\u0627 \u0633\u0631\u0648\u0631 \u0628\u0631\u0642\u0631\u0627\u0631 \u0646\u0634\u062F."));
-        }
-        finally {
-            setPingBusy(false);
-        }
-    }
-    async function removeItem(ip: string) {
-        const r = await deleteCleanIpAction(ip, cdn, proto);
-        if (r.ok) {
-            toast("ok", i18nT("IP \u062D\u0630\u0641 \u0634\u062F."), 2000);
+            const d = r.data;
+            toast("ok", d.tested
+                ? i18nTV("تست انجام شد: ⟦0⟧ سالم، ⟦1⟧ حذف از ⟦2⟧ آی‌پی.", d.alive, d.removed, d.tested)
+                : i18nT("آی‌پی تمیزی برای تست وجود ندارد."));
+            broadcastCleanIpsChanged();
             await load(true);
         }
-        else {
-            toast("error", i18nT("\u062D\u0630\u0641 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F."));
+        catch {
+            toast("error", i18nT("ارتباط با سرور برقرار نشد."));
         }
+        finally {
+            setVerifying(false);
+        }
+    }
+    async function removeItem(ip: string, cdn: Cdn) {
+        const r = await deleteCleanIpAction(ip, cdn);
+        if (r.ok) {
+            toast("ok", i18nT("آی‌پی حذف شد."), 2000);
+            broadcastCleanIpsChanged();
+            await load(true);
+        }
+        else
+            toast("error", i18nT("حذف ناموفق بود."));
     }
     async function clearAll() {
         const ok = await confirm({
-            title: i18nT("\u062D\u0630\u0641 \u0647\u0645\u0647\u200C\u06CC \u0622\u06CC\u200C\u067E\u06CC\u200C\u0647\u0627\u06CC \u062A\u0645\u06CC\u0632\u061F"),
-            body: i18nTV("\u0647\u0645\u0647\u200C\u06CC \u0622\u06CC\u200C\u067E\u06CC\u200C\u0647\u0627\u06CC \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u0628\u0631\u0627\u06CC \u27E60\u27E7 \u00B7 \u27E61\u27E7 \u062D\u0630\u0641 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.", CDN_LABEL[cdn], PROTO_LABEL[proto]),
-            okText: i18nT("\u062D\u0630\u0641"),
+            title: i18nT("حذف همه‌ی آی‌پی‌های تمیز؟"),
+            body: i18nT("همه‌ی آی‌پی‌های تمیز ذخیره‌شده برای همه‌ی CDNها و پروتکل‌ها حذف می‌شوند."),
+            okText: i18nT("حذف"),
             danger: true,
         });
         if (!ok)
             return;
-        const r = await clearCleanIpsAction(cdn, proto);
+        const r = await clearCleanIpsAction();
         if (r.ok) {
-            toast("ok", i18nT("\u067E\u0627\u06A9 \u0634\u062F."));
+            toast("ok", i18nT("پاک شد."));
+            broadcastCleanIpsChanged();
             await load(true);
         }
         else
-            toast("error", i18nT("\u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F."));
+            toast("error", i18nT("پاک‌سازی ناموفق بود."));
     }
     if (!loaded)
         return <div className="skeleton h-40"/>;
     if (role !== "kharej") {
         return (<div>
-        <PageHeader title={i18nT("\u0622\u06CC\u200C\u067E\u06CC \u062A\u0645\u06CC\u0632 \u06A9\u0644\u0648\u062F\u0641\u0644\u0631")}/>
-        <Empty icon="shield" title={i18nT("\u0627\u06CC\u0646 \u0628\u062E\u0634 \u0641\u0642\u0637 \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u062E\u0627\u0631\u062C (\u0628\u0631\u06CC\u062C) \u0627\u0633\u062A")} body={i18nT("\u0627\u0633\u06A9\u0646\u0631 \u0628\u0627\u06CC\u062F \u0627\u0632 \u0633\u0645\u062A \u0628\u0631\u06CC\u062C \u0627\u062C\u0631\u0627 \u0634\u0648\u062F \u062A\u0627 \u0622\u06CC\u200C\u067E\u06CC\u200C\u0647\u0627 \u0627\u0632 \u0647\u0645\u0627\u0646 \u0646\u0642\u0637\u0647\u200C\u06CC \u062E\u0631\u0648\u062C\u06CC \u062A\u0633\u062A \u0634\u0648\u0646\u062F.")}/>
+        <PageHeader title={i18nT("اسکنر آی‌پی")}/>
+        <Empty icon="shield" title={i18nT("این بخش فقط روی سرور خارج (بریج) است")} body={i18nT("اسکنر باید از سمت بریج اجرا شود تا آی‌پی‌ها از همان نقطه‌ی خروجی تست شوند.")}/>
       </div>);
     }
     if (!bridges.length) {
         return (<div>
-        <PageHeader title={i18nT("\u0622\u06CC\u200C\u067E\u06CC \u062A\u0645\u06CC\u0632 \u06A9\u0644\u0648\u062F\u0641\u0644\u0631")}/>
-        <Empty icon="shield" title={i18nT("\u0647\u06CC\u0686 \u0628\u0631\u06CC\u062C\u06CC \u0631\u0648\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F")} body={i18nT("\u0627\u0628\u062A\u062F\u0627 \u0627\u0632 \u0635\u0641\u062D\u0647\u200C\u06CC \u00AB\u0627\u062A\u0635\u0627\u0644 \u0628\u0631\u06CC\u062C\u00BB \u06CC\u06A9 Bundle \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F.")}/>
+        <PageHeader title={i18nT("اسکنر آی‌پی")}/>
+        <Empty icon="shield" title={i18nT("هیچ بریجی روی این سرور پیدا نشد")} body={i18nT("ابتدا از صفحه‌ی «اتصال بریج» یک Bundle وارد کنید.")}/>
       </div>);
     }
     const percent = progress ? Math.min(100, Math.round((progress.tested / Math.max(1, progress.count)) * 100)) : 0;
-    const pingMap = new Map((pingRows ?? []).map((x): [string, PingRow] => [x.ip, x]));
-    const sortedItems = pingRows
-        ? [...items].sort((a, b) => {
-            const am = pingMap.get(a.ip);
-            const bm = pingMap.get(b.ip);
-            const av = am?.ok && am.ms != null ? am.ms : Number.POSITIVE_INFINITY;
-            const bv = bm?.ok && bm.ms != null ? bm.ms : Number.POSITIVE_INFINITY;
-            return av - bv;
-        })
-        : items;
+    const locale = currentUiLang() === "en" ? "en-GB" : "fa-IR";
     return (<div>
-      <PageHeader title={i18nT("\u0622\u06CC\u200C\u067E\u06CC \u062A\u0645\u06CC\u0632 \u06A9\u0644\u0648\u062F\u0641\u0644\u0631")} subtitle={i18nT("\u0627\u0632 \u0628\u0627\u0632\u0647\u200C\u0647\u0627\u06CC \u0631\u0633\u0645\u06CC IP \u06A9\u0644\u0648\u062F\u0641\u0644\u0631 \u0648 \u0622\u0631\u0648\u0627\u0646 \u0646\u0645\u0648\u0646\u0647\u200C\u06AF\u06CC\u0631\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F \u0648 \u0647\u0631 \u0622\u06CC\u200C\u067E\u06CC \u0628\u0627 \u062A\u0633\u062A \u0648\u0627\u0642\u0639\u06CC \u0627\u0632 \u0631\u0648\u06CC \u0647\u0645\u06CC\u0646 \u0633\u0631\u0648\u0631 \u0628\u0631\u06CC\u062C \u0628\u0631\u0631\u0633\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0641\u0642\u0637 \u0622\u06CC\u200C\u067E\u06CC\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u0627\u064B \u0633\u0627\u0644\u0645 \u062B\u0628\u062A \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.")}/>
+      <PageHeader title={i18nT("اسکنر آی‌پی")} subtitle={i18nT("آی‌پی‌های هر CDN فعال با تست واقعی همه‌ی پروتکل‌ها (WebSocket، HTTPUpgrade و XHTTP) از روی همین سرور بریج بررسی می‌شوند؛ فقط آی‌پی‌های سالم و زیر سقف پینگ ثبت می‌شوند و آی‌پی قطع‌شده از لیست حذف می‌شود.")}/>
 
       <div className="space-y-4">
         <section className="glass p-4 sm:p-5">
-          <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-[1.2fr_1fr_1fr_1fr_auto]">
-            <Field label={i18nT("\u0628\u0631\u06CC\u062C")}>
-              <select className="field h-10 w-full" value={bridgeId} onChange={(e) => setBridgeId(e.target.value)} disabled={busy}>
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label={i18nT("بریج")} className="min-w-[10rem] flex-1 basis-[11rem]">
+              <select className="field h-10 w-full" value={bridgeId} onChange={(e) => setBridgeId(e.target.value)} disabled={busy || verifying}>
                 {bridges.map((b) => (<option key={b.id} value={b.id}>
                     {b.name}
                   </option>))}
               </select>
             </Field>
-            <Field label="CDN">
-              <select className="field h-10 w-full" value={cdn} onChange={(e) => setCdn(e.target.value as Cdn)} disabled={busy}>
-                {CDNS.map((c) => (<option key={c} value={c}>
-                    {CDN_LABEL[c]}
-                  </option>))}
-              </select>
-            </Field>
-            <Field label={i18nT("\u067E\u0631\u0648\u062A\u06A9\u0644")}>
-              <select className="field h-10 w-full" value={proto} onChange={(e) => setProto(e.target.value as Proto)} disabled={busy}>
-                {PROTOS.map((p) => (<option key={p} value={p}>
-                    {PROTO_LABEL[p]}
-                  </option>))}
-              </select>
-            </Field>
-            <Field label={i18nT("\u062A\u0639\u062F\u0627\u062F \u0622\u06CC\u200C\u067E\u06CC")}>
-              <select className="field h-10 w-full" value={count} onChange={(e) => setCount(Number(e.target.value))} disabled={busy}>
+            <Field label={i18nT("تعداد آی‌پی")} className="min-w-[7.5rem] flex-1 basis-[8rem]">
+              <select className="field h-10 w-full" value={count} onChange={(e) => setCount(Number(e.target.value))} disabled={busy || verifying}>
                 {COUNT_OPTS.map((n) => (<option key={n} value={n}>
                     {n}
                   </option>))}
               </select>
             </Field>
-            <div>
-              <button className="btn btn-primary h-10 w-full" disabled={busy || !bridgeId} onClick={start}>
+            <Field label={i18nT("حداکثر پینگ مجاز (ms)")} className="min-w-[8rem] flex-1 basis-[9rem]">
+              <input className="field ltr h-10 w-full" dir="ltr" type="number" min={50} max={5000} step={10} value={maxPing} onChange={(e) => {
+            maxDirty.current = true;
+            setMaxPing(Number(e.target.value));
+        }} disabled={busy || verifying}/>
+            </Field>
+            <div className="flex flex-wrap gap-2">
+              <button className="btn btn-primary h-10" disabled={busy || verifying || !bridgeId} onClick={start}>
                 {busy ? <Spinner size={14}/> : <Icon name="shield" size={14}/>}
-                {busy ? i18nT("\u062F\u0631 \u062D\u0627\u0644 \u0627\u0633\u06A9\u0646...") : i18nT("\u0634\u0631\u0648\u0639 \u0627\u0633\u06A9\u0646")}
+                {busy ? i18nT("در حال اسکن...") : i18nT("شروع اسکن همه‌ی پروتکل‌ها")}
+              </button>
+              <button className="btn h-10" disabled={busy || verifying || !bridgeId || items.length === 0} onClick={() => void verify()}>
+                {verifying ? <Spinner size={14}/> : <Icon name="refresh" size={14}/>}{" " + i18nT("تست سلامت همه") + " "}
               </button>
             </div>
           </div>
+          <p className="mt-3 text-[0.68rem] leading-6 text-slate-500">{i18nT("هر CDN فعال و هر سه پروتکل در یک اسکن بررسی می‌شوند؛ آی‌پی بالاتر از سقف پینگ یا ناموفق در هر پروتکل ثبت نمی‌شود.")}</p>
 
           {progress && (<div className="mt-4">
-              <div className="mb-1.5 flex items-center justify-between text-xs text-slate-400">
-                <span>{" " + i18nT("\u062A\u0633\u062A") + " "}{progress.tested} / {progress.count}
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+                <span dir="ltr">{" " + i18nT("تست") + " "}{progress.tested} / {progress.count}
                 </span>
                 <span className={progress.passed > 0 ? "text-emerald-300" : "text-slate-500"}>
-                  {progress.passed}{" " + i18nT("\u0622\u06CC\u200C\u067E\u06CC \u062A\u0645\u06CC\u0632 \u067E\u06CC\u062F\u0627 \u0634\u062F") + " "}</span>
+                  {progress.passed}{" " + i18nT("آی‌پی سالم پیدا شد") + " "}</span>
               </div>
               <div className="h-2 w-full overflow-hidden rounded-full bg-white/5">
                 <div className="h-full rounded-full bg-gradient-to-l from-cyan-400 to-violet-400 transition-all duration-300" style={{ width: `${percent}%` }}/>
@@ -239,76 +223,55 @@ export default function CleanIpsView() {
             </div>)}
         </section>
 
-        <section className="glass p-4 sm:p-5">
+        <section className="glass min-w-0 p-4 sm:p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="text-sm font-bold">{" " + i18nT("\u062A\u0639\u062F\u0627\u062F \u0622\u06CC\u200C\u067E\u06CC \u062A\u0645\u06CC\u0632 \u0630\u062E\u06CC\u0631\u0647\u200C \u0634\u062F\u0647 :") + " "}{items.length}{" " + i18nT("\u0639\u062F\u062F") + " "}</div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs text-slate-500">
-                {CDN_LABEL[cdn]} · {PROTO_LABEL[proto]}
-              </span>
-              <div className="inline-flex rounded-lg border border-white/10 bg-white/[0.02] p-0.5 text-xs">
-                {PING_OPTIONS.map((o) => (<button key={o.mode} type="button" onClick={() => setPingMode(o.mode)} className={`rounded-md px-2.5 py-1 transition ${pingMode === o.mode ? "bg-cyan-400/20 font-bold text-white" : "text-slate-400 hover:text-slate-200"}`}>
-                    {o.label}
-                  </button>))}
-              </div>
-              <button className="btn btn-primary btn-sm" disabled={pingBusy || busy || items.length === 0} onClick={ping}>
-                {pingBusy ? <Spinner size={12}/> : <Icon name="bolt" size={13}/>}{" " + i18nT("شروع تست") + " "}</button>
-              {items.length > 0 && (<button className="btn btn-sm btn-danger" onClick={clearAll} disabled={busy}>
-                  <Icon name="trash" size={13}/>{" " + i18nT("حذف همه") + " "}</button>)}
-            </div>
+            <div className="text-sm font-bold">{i18nT("آی‌پی‌های تمیز ذخیره‌شده")}: {items.length}{" " + i18nT("عدد") + " "}</div>
+            {items.length > 0 && (<button className="btn btn-sm btn-danger" onClick={() => void clearAll()} disabled={busy || verifying}>
+                <Icon name="trash" size={13}/>{" " + i18nT("حذف همه") + " "}</button>)}
           </div>
-          {pingRows && (<p className="mb-2 text-[0.65rem] text-slate-500">{i18nT("نتایج بر اساس کمترین پینگ مرتب شده‌اند")}</p>)}
-
-          {items.length === 0 ? (<p className="text-sm text-slate-500">{i18nT("\u0647\u0646\u0648\u0632 \u0622\u06CC\u200C\u067E\u06CC \u062A\u0645\u06CC\u0632\u06CC \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u062A\u0631\u06A9\u06CC\u0628 \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.")}</p>) : (<div className="overflow-x-auto" dir="rtl">
-              <table className="w-full text-sm">
+          {items.length === 0 ? (<p className="text-sm text-slate-500">{i18nT("هنوز آی‌پی تمیزی اسکن نشده است؛ از بالای همین صفحه اسکن کنید.")}</p>) : (<div className="overflow-x-auto" dir="rtl">
+              <table className="w-full min-w-[640px] text-sm">
                 <thead>
                   <tr className="border-b border-white/10 text-xs text-slate-500">
                     <th className="p-2 text-center font-medium">IP</th>
-                    <th className="p-2 text-center font-medium">Real Delay</th>
-                    <th className="p-2 text-center font-medium">{i18nT("\u06A9\u062F")}</th>
-                    <th className="p-2 text-center font-medium">{i18nT("\u0632\u0645\u0627\u0646 \u062A\u0633\u062A")}</th>
+                    <th className="p-2 text-center font-medium">CDN</th>
+                    {PROTOS.map((p) => (<th key={p} className="p-2 text-center font-medium">{PROTO_SHORT[p]}</th>))}
+                    <th className="p-2 text-center font-medium">{i18nT("زمان تست")}</th>
                     <th className="w-12 p-2"></th>
                   </tr>
                 </thead>
                 <tbody>
-                  {sortedItems.map((it) => {
-                    const pr = pingMap.get(it.ip);
-                    const ms = pr ? (pr.ok ? pr.ms : null) : it.latencyMs;
-                    const code = pr ? pr.code : it.code;
-                    const failed = !!pr && !pr.ok;
-                    return (<tr key={it.ip} className="border-b border-white/[0.04] hover:bg-white/[0.02]">
-                      <td className="p-2 text-center whitespace-nowrap font-mono text-xs">
-                        <span dir="ltr">{it.ip}</span>
-                      </td>
-                      <td className="p-2 text-center whitespace-nowrap text-xs" title={failed ? (pr?.error ?? i18nT("ناموفق")) : undefined}>
-                        {ms != null ? (<span dir="ltr" className={ms < 300 ? "text-emerald-300" : ms < 800 ? "text-amber-300" : "text-rose-300"}>{ms} ms</span>) : (<span className="text-slate-500">{failed ? i18nT("ناموفق") : "—"}</span>)}
-                      </td>
-                      <td className="p-2 text-center whitespace-nowrap font-mono text-xs text-slate-400">
-                        <span dir="ltr">{code ?? "—"}</span>
-                      </td>
+                  {items.map((it) => (<tr key={`${it.cdn}:${it.ip}`} className="border-b border-white/[0.04] hover:bg-white/[0.02]">
+                      <td className="p-2 text-center whitespace-nowrap font-mono text-xs"><span dir="ltr">{it.ip}</span></td>
+                      <td className="p-2 text-center whitespace-nowrap text-xs text-slate-400">{CDN_LABEL[it.cdn]}</td>
+                      {PROTOS.map((p) => {
+                    const pr = it.protocols[p];
+                    return (<td key={p} className="p-2 text-center whitespace-nowrap text-xs tabular-nums">
+                          {pr?.latencyMs != null ? (<span dir="ltr" className={pr.latencyMs < 300 ? "text-emerald-300" : pr.latencyMs < 800 ? "text-amber-300" : "text-rose-300"}>{pr.latencyMs} ms</span>) : (<span className="text-slate-600">—</span>)}
+                        </td>);
+                })}
                       <td className="p-2 text-center whitespace-nowrap text-xs text-slate-400">
-                        <span>{new Date(it.okAt).toLocaleString(currentUiLang() === "en" ? "en-GB" : "fa-IR")}</span>
+                        <span>{new Date(it.okAt).toLocaleString(locale)}</span>
                       </td>
                       <td className="p-2 text-center">
-                        <button className="btn btn-ghost btn-sm text-slate-500 hover:text-rose-300" title={i18nT("حذف")} onClick={() => removeItem(it.ip)} disabled={busy}>
+                        <button className="btn btn-ghost btn-sm text-slate-500 hover:text-rose-300" title={i18nT("حذف")} onClick={() => void removeItem(it.ip, it.cdn)} disabled={busy || verifying}>
                           <Icon name="trash" size={13}/>
                         </button>
                       </td>
-                    </tr>);
-                  })}
+                    </tr>))}
                 </tbody>
               </table>
             </div>)}
         </section>
-
       </div>
     </div>);
 }
-function Field({ label, children }: {
+function Field({ label, children, className = "" }: {
     label: string;
     children: ReactNode;
+    className?: string;
 }) {
-    return (<label className="block min-w-0">
+    return (<label className={`block min-w-0 ${className}`}>
       <span className="mb-1.5 block text-[0.72rem] font-medium text-slate-400">{label}</span>
       {children}
     </label>);

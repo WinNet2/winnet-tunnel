@@ -5,6 +5,7 @@ import { getBridgesAction, type BridgesData } from "@/app/bridge-actions";
 import { Icon } from "@/components/ui";
 import Pager, { SlidePage } from "@/components/Pager";
 import CdnMonitor from "./tunnel/CdnMonitor";
+import { onCleanIpsChanged } from "@/lib/clean-sync";
 const PER_PAGE = 1;
 /** مانیتور CDN و پروتکل بریج‌ها در داشبورد؛ هر صفحه یک تانل. روی پورتال کنترل کامل، روی بریج فقط نمایش. */
 export default function BridgeMonitors() {
@@ -29,6 +30,7 @@ export default function BridgeMonitors() {
         const t = setInterval(load, 10000);
         return () => clearInterval(t);
     }, [load]);
+    useEffect(() => onCleanIpsChanged(() => void load()), [load]);
     if (!d)
         return <div className="skeleton h-40"/>;
     if (d.bridges.length === 0)
@@ -37,10 +39,10 @@ export default function BridgeMonitors() {
     const pages = Math.max(1, Math.ceil(d.bridges.length / PER_PAGE));
     const cur = Math.min(page, pages - 1);
     const items = d.bridges.slice(cur * PER_PAGE, cur * PER_PAGE + PER_PAGE);
-    return (<div>
+    return (<div className="min-w-0">
       <SlidePage k={cur}>
         <div className="space-y-4">
-          {items.map((b) => (<div key={b.id} className="glass p-4 sm:p-5">
+          {items.map((b) => (<div key={b.id} className="glass min-w-0 max-w-full overflow-hidden p-4 sm:p-5">
               <div className="mb-3 flex items-center gap-2 font-bold">
                 <Icon name="link" size={16} className="text-violet-300"/>{" " + i18nT("\u062A\u0627\u0646\u0644 -") + " "}{b.name}
               </div>

@@ -72,4 +72,17 @@ describe("runtime i18n", () => {
     setServerLang("en");
     expect(runtimeT("some unknown message")).toBe("some unknown message");
   });
+
+  it("translates new shared clean-IP, smart settings and scanner notes", () => {
+    setServerLang("en");
+    expect(runtimeT("آی‌پی تمیز 1.2.3.4 بریج «DE» دستی اعمال شد")).toBe("Clean IP 1.2.3.4 for bridge «DE» was applied manually");
+    expect(runtimeT("آی‌پی تمیز دستی بریج «DE» پاک شد؛ 1.2.3.4 از لیست اسکن‌شده انتخاب شد")).toContain("was cleared; 1.2.3.4 was selected from the scanned list");
+    expect(runtimeT("سوئیچ خودکار آی‌پی تمیز بریج «DE» روشن شد")).toBe("Clean-IP auto-switch for bridge «DE» was enabled");
+    expect(runtimeT("تنظیمات هوشمند سوئیچ خودکار CDN بریج «DE» ذخیره شد")).toBe("CDN auto-switch smart settings for bridge «DE» were saved");
+    expect(runtimeT("تنظیمات هوشمند سوئیچ خودکار پروتکل بریج «DE» ذخیره شد")).toContain("Protocol auto-switch smart settings");
+    expect(runtimeT("آی‌پی فعلی سالم است")).toBe("Current clean IP is healthy");
+    expect(runtimeT("ارزیابی: 1.2.3.4 با میانه‌ی ۳ نمونه 120 ms انتخاب شد.")).toBe("Evaluation: 1.2.3.4 was selected with a median of 3 samples of 120 ms.");
+    expect(runtimeT("تغییر لازم است؛ تا ۵ دقیقه بعد از آخرین سوئیچ صبر می‌شود مگر قطع کامل CDN.")).toContain("5 minutes");
+    expect(runtimeT("یک اسکن در حال اجراست؛ کمی بعد دوباره تلاش کنید.")).toBe("A scan is already running; try again shortly.");
+  });
 });

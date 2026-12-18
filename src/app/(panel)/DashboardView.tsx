@@ -30,47 +30,11 @@ const dlSeries = (l: LiveView): Series[] => [
     { values: l.up, color: C.ul },
 ];
 const tone = (p: number) => (p >= 85 ? C.rose : p >= 65 ? C.amber : C.cyan);
-/** نمایش آپ‌تایم به‌صورت یک واحد: 10s، 38m، 1h، 2d */
-function fmtUptime(sec: number | null): string {
-    if (sec === null || !Number.isFinite(sec))
-        return "—";
-    const s = Math.max(0, Math.floor(sec));
-    if (s < 60)
-        return `${s}s`;
-    if (s < 3600)
-        return `${Math.floor(s / 60)}m`;
-    if (s < 86400)
-        return `${Math.floor(s / 3600)}h`;
-    return `${Math.floor(s / 86400)}d`;
-}
 function L({ children }: {
     children: React.ReactNode;
 }) {
     return (<span dir="ltr" className="inline-block tabular-nums" style={{ unicodeBidi: "isolate" }}>
       {children}
-    </span>);
-}
-/** آپ‌تایم Xray و OS؛ هر ثانیه روی سمت مرورگر شمارش می‌شود. */
-function UptimeText({ xray, os }: {
-    xray: number | null;
-    os: number | null;
-}) {
-    const [base, setBase] = useState<number | null>(null);
-    const [now, setNow] = useState<number | null>(null);
-    useEffect(() => {
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setBase(Date.now());
-        setNow(Date.now());
-    }, [xray, os]);
-    useEffect(() => {
-        const t = setInterval(() => setNow(Date.now()), 1000);
-        return () => clearInterval(t);
-    }, []);
-    const extra = base !== null && now !== null ? Math.max(0, Math.floor((now - base) / 1000)) : 0;
-    const xr = xray === null ? null : xray + extra;
-    const ot = os === null ? null : os + extra;
-    return (<span dir="ltr" className="inline-block text-xs tabular-nums text-slate-400">
-      Uptime : Xray » {fmtUptime(xr)} - OS » {fmtUptime(ot)}
     </span>);
 }
 function Card({ children, className = "" }: {
@@ -213,7 +177,7 @@ export default function DashboardView({ initial, hasDomain, fouOn }: {
     const showGuide = iran && !fouOn && !steps.every((x) => x.done);
     return (<div>
       <PageHeader title={i18nT("\u062F\u0627\u0634\u0628\u0648\u0631\u062F")} subtitle={iran ? i18nT("\u0648\u0636\u0639\u06CC\u062A \u0632\u0646\u062F\u0647\u200C\u06CC \u0633\u0631\u0648\u0631 \u0648 \u062A\u0627\u0646\u0644\u200C\u0647\u0627\u061B \u0647\u0631 \u06F4 \u062B\u0627\u0646\u06CC\u0647 \u0628\u0647\u200C\u0631\u0648\u0632 \u0645\u06CC\u200C\u0634\u0648\u062F.") : i18nT("\u0648\u0636\u0639\u06CC\u062A \u0632\u0646\u062F\u0647\u200C\u06CC \u0633\u0631\u0648\u0631 \u0648 \u0628\u0631\u06CC\u062C \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u062E\u0627\u0631\u062C.")} actions={<div className="flex flex-wrap items-center gap-3">
-            <UptimeText xray={d.service.uptimeSec} os={s ? s.uptime : null}/>
+            
             {iran && d.live && (<button className="btn" onClick={probe} disabled={busy}>
                 {busy ? <Spinner /> : <Icon name="refresh" size={16}/>}{" " + i18nT("\u062A\u0633\u062A \u0647\u0645\u06CC\u0646 \u062D\u0627\u0644\u0627") + " "}</button>)}
           </div>}/>

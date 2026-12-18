@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { logoutAction } from "@/app/actions";
-import { Icon, Logo } from "./ui";
+import { applyAction, headerStatusAction, logoutAction, serviceControlAction } from "@/app/actions";
+import { Icon, Logo, Spinner, useUI } from "./ui";
 import LangToggle from "./LangToggle";
 import NotificationBell from "./NotificationBell";
-import type { UiLang } from "@/lib/i18n";
+import { i18nT, type UiLang } from "@/lib/i18n";
+import { formatUptime, type HeaderUptime } from "@/lib/header-status";
 
 type Role = "iran" | "kharej";
 type Group = "main" | "network" | "system";
@@ -44,18 +45,23 @@ const COPY = {
 
 type InstallPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };
 
-export default function Shell({ role, username, serverName, lang, children }: {
+export default function Shell({ role, username, serverName, lang, uptime: initialUptime, children }: {
   role: Role;
   username: string;
   serverName: string;
   lang: UiLang;
+  uptime?: HeaderUptime;
   children: ReactNode;
 }) {
   const path = usePathname() ?? "/";
   const router = useRouter();
+  const { notify, toast } = useUI();
   const [open, setOpen] = useState(false);
   const [installEvt, setInstallEvt] = useState<InstallPromptEvent | null>(null);
   const [standalone, setStandalone] = useState(false);
+  const [xraySec, setXraySec] = useState<number | null>(initialUptime?.xraySec ?? null);
+  const [osSec, setOsSec] = useState<number | null>(initialUptime?.osSec ?? null);
+  const [headBusy, setHeadBusy] = useState<"reapply" | "restart" | null>(null);
   const c = COPY[lang];
 
   const items = useMemo(() => NAV.filter((i) => i.roles.includes(role)), [role]);
@@ -72,6 +78,52 @@ export default function Shell({ role, username, serverName, lang, children }: {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setOpen(false);
   }, [path]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setXraySec(initialUptime?.xraySec ?? null);
+    setOsSec(initialUptime?.osSec ?? null);
+  }, [initialUptime?.xraySec, initialUptime?.osSec]);
+
+  useEffect(() => {
+    const tick = setInterval(() => {
+      setXraySec((v) => (v === null ? null : v + 1));
+      setOsSec((v) => (v === null ? null : v + 1));
+    }, 1000);
+    const poll = setInterval(() => {
+      void headerStatusAction().then((r) => {
+        if (r.ok && r.data) {
+          setXraySec(r.data.xraySec);
+          setOsSec(r.data.osSec);
+        }
+      }).catch(() => undefined);
+    }, 30000);
+    return () => {
+      clearInterval(tick);
+      clearInterval(poll);
+    };
+  }, []);
+
+  async function headerServiceAction(kind: "reapply" | "restart") {
+    if (headBusy) return;
+    setHeadBusy(kind);
+    try {
+      const r = kind === "reapply" ? await applyAction() : await serviceControlAction("restart");
+      notify(r);
+      const st = await headerStatusAction().catch(() => null);
+      if (st?.ok && st.data) {
+        setXraySec(st.data.xraySec);
+        setOsSec(st.data.osSec);
+      }
+      router.refresh();
+    }
+    catch {
+      toast("error", i18nT("ارتباط با سرور برقرار نشد."));
+    }
+    finally {
+      setHeadBusy(null);
+    }
+  }
 
   useEffect(() => {
     const onPrompt = (e: Event) => { e.preventDefault(); setInstallEvt(e as InstallPromptEvent); };
@@ -173,7 +225,21 @@ export default function Shell({ role, username, serverName, lang, children }: {
             <span className="app-desktop-page">{title}</span>
           </div>
           <div className="app-topbar-actions">
+            <button type="button" className="app-head-btn" disabled={!!headBusy} onClick={() => void headerServiceAction("reapply")}
+              aria-label={i18nT("اعمال مجدد")} title={i18nT("اعمال مجدد")}>
+              {headBusy === "reapply" ? <Spinner size={13}/> : <Icon name="bolt" size={15}/>}
+              <span className="app-head-btn-label">{i18nT("اعمال مجدد")}</span>
+            </button>
+            <button type="button" className="app-head-btn" disabled={!!headBusy} onClick={() => void headerServiceAction("restart")}
+              aria-label={i18nT("اعمال و ری‌استارت")} title={i18nT("اعمال و ری‌استارت")}>
+              {headBusy === "restart" ? <Spinner size={13}/> : <Icon name="refresh" size={15}/>}
+              <span className="app-head-btn-label">{i18nT("اعمال و ری‌استارت")}</span>
+            </button>
             <NotificationBell />
+            <span className="app-uptime" dir="ltr" title={`Uptime : Xray » ${formatUptime(xraySec)} - OS » ${formatUptime(osSec)}`}>
+              <span className="app-uptime-full">Uptime : Xray » {formatUptime(xraySec)} - OS » {formatUptime(osSec)}</span>
+              <span className="app-uptime-compact">Xray {formatUptime(xraySec)} · OS {formatUptime(osSec)}</span>
+            </span>
             <span className="app-role-chip app-role-top"><span className={`dot ${role === "iran" ? "text-cyan-300" : "text-violet-300"}`} />{roleLabel}</span>
             <LangToggle lang={lang} className="app-lang-top" />
           </div>

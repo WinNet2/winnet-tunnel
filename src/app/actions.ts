@@ -42,6 +42,8 @@ import { clearServerLogs, isLive, journal, serviceInfo, sh, DIR, SERVICE } from 
 import { CDNS, PROTOS, FINGERPRINTS, XHTTP_MODES, STATS_API_PORT, defaultConfig, isHostLike, validPort, type Config, type NodeRow } from "@/lib/types";
 import { makeNodeBundle, panelOutboundSnippet } from "@/lib/xray";
 import { dropSuggestions } from "@/lib/tgbot";
+import { getHeaderUptime } from "@/lib/uptime";
+import type { HeaderUptime } from "@/lib/header-status";
 
 type Res<T = undefined> = { ok: boolean; error?: string; data?: T; msgs?: Msg[]; needTotp?: boolean };
 const fail = (error: string): Res<never> => ({ ok: false, error });
@@ -126,6 +128,11 @@ export async function changePasswordAction(oldPw: string, newPw: string): Promis
 export async function dashboardAction(): Promise<Res<Dashboard>> {
   await assertAdmin();
   return { ok: true, data: await loadDashboard() };
+}
+
+export async function headerStatusAction(): Promise<Res<HeaderUptime>> {
+  await assertAdmin();
+  return { ok: true, data: await getHeaderUptime() };
 }
 
 export async function probeAction(nodeId?: string): Promise<Res<Dashboard>> {

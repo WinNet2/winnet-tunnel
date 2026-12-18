@@ -1,11 +1,8 @@
-import net from "node:net";
 import { randomUUID } from "node:crypto";
 import { pool } from "@/db";
-import { getBridge, getSetting, listBridges, setSetting, type BridgeRow } from "./store";
-import { probeEndpoint } from "./netmon";
-import { sh } from "./system";
-import type { PingMode } from "./routing";
-import { CDNS, PROTOS, normalizeCleanIpMap, type CleanIpMap, type Cdn, type DomainSet, type Proto } from "./types";
+import { deleteSetting, getBridge, getSetting, setSetting, type BridgeRow } from "./store";
+import { probeProtoEndpoint } from "./netmon";
+import { CDNS, PROTOS, isHostLike, type Cdn, type DomainSet, type Proto } from "./types";
 
 export interface CleanIp {
   ip: string;
@@ -14,6 +11,29 @@ export interface CleanIp {
   latencyMs: number | null;
   code: number | null;
   okAt: number;
+}
+
+export interface CleanProtocolResult {
+  latencyMs: number | null;
+  code: number | null;
+}
+
+/** یک آی‌پی یکتا با نتیجه‌ی همه‌ی پروتکل‌های اسکن‌شده. */
+export interface CleanIpSummary {
+  ip: string;
+  cdn: Cdn;
+  /** بدترین (بیشترین) پینگ بین پروتکل‌های موفق؛ برای مرتب‌سازی و سقف پینگ. */
+  latencyMs: number | null;
+  code: number | null;
+  okAt: number;
+  protocols: Partial<Record<Proto, CleanProtocolResult>>;
+}
+
+/** وضعیت مشترک آی‌پی تمیز یک بریج: یک ورودی دستی برای همه‌ی CDNها و پروتکل‌ها. */
+export interface BridgeCleanState {
+  manualIp: string;
+  activeIp: string;
+  auto: boolean;
 }
 
 /** بازه‌های IPv4 کلودفلر (https://www.cloudflare.com/ips-v4). */
@@ -53,15 +73,6 @@ const ARVAN_RANGES = [
   "193.24.119.0/29",
 ];
 
-/**
- * دامنه‌ی خنثی برای هر CDN؛ اسکن با SNI/Host این دامنه‌ها انجام می‌شود
- * تا نام دامنه‌ی خودمان در درخواست‌ها و مسیر CDN دیده نشود.
- */
-const NEUTRAL: Record<Cdn, { host: string; sni: string; path: string }> = {
-  cloudflare: { host: "www.cloudflare.com", sni: "www.cloudflare.com", path: "/cdn-cgi/trace" },
-  arvan: { host: "arvancloud.ir", sni: "arvancloud.ir", path: "/" },
-};
-
 function ipToInt(ip: string): number {
   const p = ip.split(".").map(Number);
   return (((p[0] << 24) >>> 0) + (p[1] << 16) + (p[2] << 8) + p[3]) >>> 0;
@@ -86,6 +97,63 @@ function sampleFrom(ranges: string[], count: number): string[] {
     guard++;
   }
   return [...out];
+}
+
+function sampleCandidates(cdns: Cdn[], count: number): { ip: string; cdn: Cdn }[] {
+  const out = new Map<string, { ip: string; cdn: Cdn }>();
+  const per = Math.max(1, Math.ceil(count / Math.max(1, cdns.length)));
+  for (const cdn of cdns) {
+    const ranges = cdn === "cloudflare" ? CF_RANGES : ARVAN_RANGES;
+    for (const ip of sampleFrom(ranges, per)) {
+      if (!out.has(ip)) out.set(ip, { ip, cdn });
+    }
+  }
+  return [...out.values()].slice(0, Math.max(count, per * cdns.length));
+}
+
+function cleanIpString(v: unknown): string {
+  const s = typeof v === "string" ? v.trim() : "";
+  return s && isHostLike(s) ? s : "";
+}
+
+// ───── انتخاب مشترک آی‌پی تمیز روی بریج ─────
+
+const STATE_KEY = (bridgeId: string) => `cipstate:${bridgeId}`;
+const LEGACY_KEY = (bridgeId: string) => `cip:${bridgeId}`;
+
+export async function getBridgeCleanState(bridgeId: string): Promise<BridgeCleanState> {
+  const raw = await getSetting<unknown>(STATE_KEY(bridgeId), null);
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const o = raw as Record<string, unknown>;
+    return { manualIp: cleanIpString(o.manualIp), activeIp: cleanIpString(o.activeIp), auto: o.auto === true };
+  }
+  return { manualIp: "", activeIp: "", auto: false };
+}
+
+export async function setBridgeCleanState(bridgeId: string, patch: Partial<BridgeCleanState>): Promise<BridgeCleanState> {
+  const cur = await getBridgeCleanState(bridgeId);
+  const next: BridgeCleanState = {
+    manualIp: patch.manualIp !== undefined ? cleanIpString(patch.manualIp) : cur.manualIp,
+    activeIp: patch.activeIp !== undefined ? cleanIpString(patch.activeIp) : cur.activeIp,
+    auto: patch.auto !== undefined ? !!patch.auto : cur.auto,
+  };
+  await setSetting(STATE_KEY(bridgeId), next);
+  return next;
+}
+
+/** آی‌پی تمیز مؤثر برای ساخت کانفیگ Xray: انتخاب‌شده‌ی فعلی، سپس ورودی دستی. */
+export async function getEffectiveCleanIp(bridgeId: string): Promise<string> {
+  const s = await getBridgeCleanState(bridgeId);
+  return s.activeIp || s.manualIp || "";
+}
+
+/** حذف کامل وضعیت آی‌پی تمیز یک بریج (هنگام حذف بریج/لوکیشن). */
+export async function clearBridgeCleanState(bridgeId: string): Promise<void> {
+  await Promise.all(
+    [STATE_KEY(bridgeId), `cipstate:${bridgeId}`, `cipauto:${bridgeId}`, `ciplock:${bridgeId}`, `cipconf:${bridgeId}`, `cipblack:${bridgeId}`, LEGACY_KEY(bridgeId)].map((k) =>
+      deleteSetting(k).catch(() => undefined),
+    ),
+  );
 }
 
 // ───── DB ─────
@@ -115,6 +183,29 @@ export async function listCleanIps(cdn?: Cdn, proto?: Proto): Promise<CleanIp[]>
   }));
 }
 
+/** لیست یکتای آی‌پی‌های تمیز برای نمایش در اسکنر و انتخاب خودکار. */
+export async function listCleanIpSummaries(): Promise<CleanIpSummary[]> {
+  const rows = await listCleanIps();
+  const byKey = new Map<string, CleanIpSummary>();
+  for (const r of rows) {
+    const key = `${r.cdn}:${r.ip}`;
+    const cur = byKey.get(key) ?? {
+      ip: r.ip,
+      cdn: r.cdn,
+      latencyMs: null,
+      code: null,
+      okAt: r.okAt,
+      protocols: {},
+    };
+    cur.protocols[r.proto] = { latencyMs: r.latencyMs, code: r.code };
+    cur.okAt = Math.max(cur.okAt, r.okAt);
+    cur.code = r.code ?? cur.code;
+    if (r.latencyMs !== null) cur.latencyMs = Math.max(cur.latencyMs ?? 0, r.latencyMs);
+    byKey.set(key, cur);
+  }
+  return [...byKey.values()].sort((a, b) => (a.latencyMs ?? 99999) - (b.latencyMs ?? 99999));
+}
+
 export async function upsertCleanIp(
   ip: string,
   cdn: Cdn,
@@ -135,49 +226,57 @@ export async function deleteCleanIp(ip: string, cdn: Cdn, proto: Proto): Promise
   await pool.query("delete from wn_clean_ips where ip = $1 and cdn = $2 and proto = $3", [ip, cdn, proto]);
 }
 
-export async function clearCleanIps(cdn: Cdn, proto: Proto): Promise<void> {
-  await pool.query("delete from wn_clean_ips where cdn = $1 and proto = $2", [cdn, proto]);
+/** حذف یک آی‌پی از لیست (همه‌ی پروتکل‌ها یا کل یک CDN). */
+export async function deleteCleanIpRows(ip: string, cdn?: Cdn): Promise<void> {
+  if (cdn) await pool.query("delete from wn_clean_ips where ip = $1 and cdn = $2", [ip, cdn]);
+  else await pool.query("delete from wn_clean_ips where ip = $1", [ip]);
 }
 
-// ───── انتخاب آی‌پی تمیز روی بریج (برای هر CDN × پروتکل) ─────
-
-const cipKey = (bridgeId: string) => `cip:${bridgeId}`;
-
-/** انتخاب فعلی آی‌پی تمیز برای یک بریج. */
-export async function getCleanIpMap(bridgeId: string): Promise<CleanIpMap> {
-  return normalizeCleanIpMap(await getSetting<unknown>(cipKey(bridgeId), {}));
+export async function isScannedCleanIp(ip: string): Promise<boolean> {
+  if (!ip) return false;
+  const r = await pool.query("select 1 from wn_clean_ips where ip = $1 limit 1", [ip]);
+  return r.rowCount ? r.rowCount > 0 : false;
 }
 
-/** انتخاب/برداشتن آی‌پی تمیز برای یک (CDN، پروتکل) روی یک بریج. */
-export async function setBridgeCleanIp(
-  bridgeId: string,
-  cdn: Cdn,
-  proto: Proto,
-  ip: string | null,
-): Promise<CleanIpMap> {
-  const cur = await getCleanIpMap(bridgeId);
-  const next: CleanIpMap = { ...cur, [cdn]: { ...(cur[cdn] ?? {}) } };
-  const sub = next[cdn] as Partial<Record<Proto, string>>;
-  if (ip) sub[proto] = ip;
-  else delete sub[proto];
-  if (!Object.keys(sub).length) delete next[cdn];
-  await setSetting(cipKey(bridgeId), next);
-  return next;
+export async function clearAllCleanIps(): Promise<void> {
+  await pool.query("delete from wn_clean_ips");
 }
 
-// ───── Scan jobs ─────
+// ───── سقف پینگ اسکنر ─────
+
+export const DEFAULT_MAX_PING_MS = 500;
+const MAX_PING_KEY = "cleanScanMaxPing";
+
+export function normalizeMaxPing(v: unknown): number {
+  const n = Math.round(Number(v));
+  if (!Number.isFinite(n)) return DEFAULT_MAX_PING_MS;
+  return Math.max(50, Math.min(5000, n));
+}
+
+export async function getCleanMaxPing(): Promise<number> {
+  return normalizeMaxPing(await getSetting<unknown>(MAX_PING_KEY, DEFAULT_MAX_PING_MS));
+}
+
+export async function saveCleanMaxPing(v: unknown): Promise<number> {
+  const n = normalizeMaxPing(v);
+  await setSetting(MAX_PING_KEY, n);
+  return n;
+}
+
+// ───── Scan jobs: همه‌ی CDNهای فعال و همه‌ی پروتکل‌های فعال در یک اسکن ─────
 
 export interface ScanJob {
   id: string;
   bridgeId: string;
-  cdn: Cdn;
-  proto: Proto;
   count: number;
   tested: number;
   passed: number;
   startedAt: number;
   doneAt: number;
   running: boolean;
+  maxPingMs: number;
+  /** برای اینکه پس از پایان اسکن، انتخاب خودکار یک بار دوباره ارزیابی شود. */
+  reevaluated?: boolean;
   error?: string;
 }
 
@@ -188,7 +287,7 @@ const g = globalThis as typeof globalThis & {
 const JOBS: Map<string, ScanJob> = (g.__winnetScanJobs ??= new Map());
 const RUN: { running: boolean } = (g.__winnetScanRun ??= { running: false });
 
-const CONCURRENCY = 40;
+const CONCURRENCY = 16;
 const MAX_COUNT = 200;
 
 export interface StartScanResult {
@@ -197,35 +296,46 @@ export interface StartScanResult {
   jobId?: string;
 }
 
-export async function startScan(bridgeId: string, cdn: Cdn, proto: Proto, count: number): Promise<StartScanResult> {
+function scanProviders(bridge: BridgeRow): Cdn[] {
+  return CDNS.filter((c) => {
+    const d = bridge.cdn.providers[c];
+    return !!d?.enabled && !!d.domain && !!(d.sni || d.domain);
+  });
+}
+
+function scanProtos(bridge: BridgeRow): Proto[] {
+  return PROTOS.filter((p) => {
+    const ps = bridge.cdn.protocols[p];
+    // اسکنر همیشه هر سه پروتکل را تست می‌کند (حتی اگر فعلاً روی تانل خاموش باشند)
+    // تا آی‌پی‌های تمیز برای هر سه پروتکل معتبر باشند.
+    return !!ps?.port && !!ps.path;
+  });
+}
+
+export async function startScan(bridgeId: string, count: number, maxPingMs?: number): Promise<StartScanResult> {
   if (RUN.running) return { ok: false, error: "یک اسکن در حال اجراست؛ کمی بعد دوباره تلاش کنید." };
-  if (!CDNS.includes(cdn)) return { ok: false, error: "CDN نامعتبر است." };
-  if (!PROTOS.includes(proto)) return { ok: false, error: "پروتکل نامعتبر است." };
   const n = Math.max(1, Math.min(MAX_COUNT, Math.floor(Number(count) || 0)));
   if (n < 1) return { ok: false, error: "تعداد نامعتبر است." };
-
   const bridge = await getBridge(bridgeId);
   if (!bridge) return { ok: false, error: "بریج پیدا نشد." };
-
-  const d = bridge.cdn.providers[cdn];
-  if (!d || !d.enabled) return { ok: false, error: "این CDN روی این بریج فعال نیست." };
-  if (!d.domain) return { ok: false, error: "دامنه‌ی این CDN در تنظیمات بریج خالی است." };
-  const ps = bridge.cdn.protocols[proto];
-  if (!ps || !ps.enabled) return { ok: false, error: "این پروتکل روی این بریج فعال نیست." };
-  if (!ps.port || !ps.path) return { ok: false, error: "پورت یا مسیر این پروتکل تنظیم نشده." };
+  const providers = scanProviders(bridge);
+  if (!providers.length) return { ok: false, error: "هیچ CDN فعالی با دامنه برای اسکن روی این بریج نیست." };
+  const protos = scanProtos(bridge);
+  if (!protos.some((p) => bridge.cdn.protocols[p]?.enabled)) return { ok: false, error: "هیچ پروتکل فعالی برای اسکن روی این بریج نیست." };
+  const maxPing = normalizeMaxPing(maxPingMs);
+  await saveCleanMaxPing(maxPing).catch(() => undefined);
 
   const id = randomUUID().replace(/-/g, "").slice(0, 8);
   const job: ScanJob = {
     id,
     bridgeId,
-    cdn,
-    proto,
     count: n,
     tested: 0,
     passed: 0,
     startedAt: Date.now(),
     doneAt: 0,
     running: true,
+    maxPingMs: maxPing,
   };
   JOBS.set(id, job);
   if (JOBS.size > 30) {
@@ -234,6 +344,34 @@ export async function startScan(bridgeId: string, cdn: Cdn, proto: Proto, count:
   }
   void runScan(job, bridge);
   return { ok: true, jobId: id };
+}
+
+async function probeCandidate(bridge: BridgeRow, ip: string, cdn: Cdn, protos: Proto[]): Promise<Partial<Record<Proto, CleanProtocolResult>>> {
+  const prov = bridge.cdn.providers[cdn];
+  const dd: DomainSet = {
+    ...prov,
+    enabled: true,
+    address: ip,
+    host: prov.host || prov.domain,
+    sni: prov.sni || prov.domain,
+  };
+  const out: Partial<Record<Proto, CleanProtocolResult>> = {};
+  const results = await Promise.all(
+    protos.map(async (proto) => {
+      const ps = bridge.cdn.protocols[proto];
+      try {
+        const r = await probeProtoEndpoint(dd, proto, ps.port, ps.path);
+        return { proto, r };
+      } catch {
+        return { proto, r: { ok: false, code: 0, ms: null, blocked: false } };
+      }
+    }),
+  );
+  for (const { proto, r } of results) {
+    // نتیجه‌ی هر پروتکل جدا نگه داشته می‌شود؛ پذیرش نهایی بر اساس پروتکل‌های فعال است.
+    if (r.ok && r.ms !== null) out[proto] = { latencyMs: r.ms, code: r.code };
+  }
+  return out;
 }
 
 async function runScan(job: ScanJob, bridge: BridgeRow) {
@@ -245,34 +383,38 @@ async function runScan(job: ScanJob, bridge: BridgeRow) {
   }
   RUN.running = true;
   try {
-    const ps = bridge.cdn.protocols[job.proto];
-    const existing = new Set((await listCleanIps(job.cdn, job.proto)).map((x) => x.ip));
-    const ranges = job.cdn === "cloudflare" ? CF_RANGES : ARVAN_RANGES;
-    const candidates = sampleFrom(ranges, job.count);
+    const providers = scanProviders(bridge);
+    const protos = scanProtos(bridge);
+    const required = protos.filter((p) => bridge.cdn.protocols[p]?.enabled);
+    const candidates = sampleCandidates(providers, job.count);
     job.count = candidates.length;
-    const neutral = NEUTRAL[job.cdn];
 
     for (let i = 0; i < candidates.length; i += CONCURRENCY) {
       const batch = candidates.slice(i, i + CONCURRENCY);
       await Promise.all(
-        batch.map(async (ip) => {
+        batch.map(async (cand) => {
           try {
-            const dd: DomainSet = {
-              enabled: true,
-              domain: neutral.host,
-              address: ip,
-              host: neutral.host,
-              sni: neutral.sni,
-            };
-            const r = await probeEndpoint(dd, "xhttp", ps.port, neutral.path);
-            job.tested++;
-            if (r.ok && r.ms !== null) {
+            const result = await probeCandidate(bridge, cand.ip, cand.cdn, protos);
+            const accepted = required.length > 0 && required.every((p) => {
+              const row = result[p];
+              return !!row && row.latencyMs !== null && row.latencyMs <= job.maxPingMs;
+            });
+            if (accepted) {
+              await deleteCleanIpRows(cand.ip, cand.cdn).catch(() => undefined);
+              for (const proto of protos) {
+                const row = result[proto];
+                if (row && row.latencyMs !== null && row.latencyMs <= job.maxPingMs) {
+                  await upsertCleanIp(cand.ip, cand.cdn, proto, row.latencyMs, row.code ?? 0).catch(() => undefined);
+                }
+              }
               job.passed++;
-              await upsertCleanIp(ip, job.cdn, job.proto, r.ms, r.code).catch(() => {});
-            } else if (existing.has(ip)) {
-              await deleteCleanIp(ip, job.cdn, job.proto).catch(() => {});
+            } else {
+              // آی‌پی ناموفق/کند از لیست حذف می‌شود تا دیگر کاندید سوئیچ نباشد.
+              await deleteCleanIpRows(cand.ip, cand.cdn).catch(() => undefined);
             }
           } catch {
+            await deleteCleanIpRows(cand.ip, cand.cdn).catch(() => undefined);
+          } finally {
             job.tested++;
           }
         }),
@@ -298,211 +440,72 @@ export function isScanRunning(): boolean {
   return RUN.running;
 }
 
-// ───── بررسی مجدد (re-probe) آی‌پی‌های فعلی ─────
+// ───── بررسی سلامت همه‌ی آی‌پی‌های ذخیره‌شده ─────
 
-export interface ReprobeResult {
+export interface VerifyCleanIpsResult {
   ok: boolean;
   error?: string;
-  probed: number;
+  tested: number;
   alive: number;
   removed: number;
 }
 
-const REPROBING = new Set<string>();
-const REPROBE_CONCURRENCY = 12;
+const VERIFYING = new Set<string>();
+const VERIFY_CONCURRENCY = 12;
 
 /**
- * آی‌پی‌های فعلی ذخیره‌شده را دوباره با همان روش اسکن (دامنه‌ی خنثی CDN و xhttp) probe می‌کند:
- * سالم‌ها با پینگ جدید آپدیت، مرده‌ها از لیست حذف می‌شوند.
+ * همه‌ی آی‌پی‌های ذخیره‌شده را با کانفیگ واقعی همین بریج و روی همه‌ی پروتکل‌ها
+ * دوباره تست می‌کند؛ آی‌پی‌های قطع‌شده/بالاتر از سقف پینگ از لیست حذف می‌شوند.
  */
-export async function reprobeCleanIps(bridgeId: string): Promise<ReprobeResult> {
-  const empty = { probed: 0, alive: 0, removed: 0 };
+export async function verifyCleanIps(bridgeId: string): Promise<VerifyCleanIpsResult> {
+  const empty = { tested: 0, alive: 0, removed: 0 };
   const bridge = await getBridge(bridgeId);
   if (!bridge) return { ok: false, error: "بریج پیدا نشد.", ...empty };
   if (RUN.running) return { ok: false, error: "یک اسکن در حال اجراست؛ کمی بعد دوباره تلاش کنید.", ...empty };
-  if (REPROBING.has(bridgeId)) return { ok: false, error: "بررسی مجدد همین بریج در حال اجراست.", ...empty };
+  if (VERIFYING.has(bridgeId)) return { ok: false, error: "بررسی همین بریج در حال اجراست.", ...empty };
 
-  REPROBING.add(bridgeId);
-  let probed = 0;
-  let alive = 0;
-  let removed = 0;
+  VERIFYING.add(bridgeId);
   try {
-    const jobs: { cdn: Cdn; proto: Proto; ip: string; port: number }[] = [];
-    for (const cdn of CDNS) {
-      const prov = bridge.cdn.providers[cdn];
-      if (!prov || !prov.enabled) continue;
-      if (!prov.address && !prov.domain) continue;
-      for (const proto of PROTOS) {
-        const ps = bridge.cdn.protocols[proto];
-        if (!ps || !ps.enabled || !ps.port) continue;
-        const list = await listCleanIps(cdn, proto);
-        for (const it of list) jobs.push({ cdn, proto, ip: it.ip, port: ps.port });
-      }
-    }
-    if (!jobs.length) return { ok: true, probed: 0, alive: 0, removed: 0 };
-
-    for (let i = 0; i < jobs.length; i += REPROBE_CONCURRENCY) {
-      const batch = jobs.slice(i, i + REPROBE_CONCURRENCY);
+    const protos = scanProtos(bridge);
+    const required = protos.filter((p) => bridge.cdn.protocols[p]?.enabled);
+    const maxPing = await getCleanMaxPing();
+    const summaries = await listCleanIpSummaries();
+    let tested = 0;
+    let alive = 0;
+    let removed = 0;
+    for (let i = 0; i < summaries.length; i += VERIFY_CONCURRENCY) {
+      const batch = summaries.slice(i, i + VERIFY_CONCURRENCY);
       await Promise.all(
-        batch.map(async (j) => {
-          const neutral = NEUTRAL[j.cdn];
+        batch.map(async (it) => {
+          tested++;
           try {
-            const dd: DomainSet = {
-              enabled: true,
-              domain: neutral.host,
-              address: j.ip,
-              host: neutral.host,
-              sni: neutral.sni,
-            };
-            const r = await probeEndpoint(dd, "xhttp", j.port, neutral.path);
-            probed++;
-            if (r.ok && r.ms !== null) {
+            const result = await probeCandidate(bridge, it.ip, it.cdn, protos);
+            const ok = required.length > 0 && required.every((p) => {
+              const row = result[p];
+              return !!row && row.latencyMs !== null && row.latencyMs <= maxPing;
+            });
+            if (ok) {
               alive++;
-              await upsertCleanIp(j.ip, j.cdn, j.proto, r.ms, r.code).catch(() => {});
+              await deleteCleanIpRows(it.ip, it.cdn).catch(() => undefined);
+              for (const proto of protos) {
+                const row = result[proto];
+                if (row && row.latencyMs !== null && row.latencyMs <= maxPing) {
+                  await upsertCleanIp(it.ip, it.cdn, proto, row.latencyMs, row.code ?? 0).catch(() => undefined);
+                }
+              }
             } else {
               removed++;
-              await deleteCleanIp(j.ip, j.cdn, j.proto).catch(() => {});
+              await deleteCleanIpRows(it.ip, it.cdn).catch(() => undefined);
             }
           } catch {
-            probed++;
+            removed++;
+            await deleteCleanIpRows(it.ip, it.cdn).catch(() => undefined);
           }
         }),
       );
     }
-    return { ok: true, probed, alive, removed };
+    return { ok: true, tested, alive, removed };
   } finally {
-    REPROBING.delete(bridgeId);
+    VERIFYING.delete(bridgeId);
   }
-}
-
-// ───── تست پینگ آی‌پی‌های تمیز (TCP / HTTP / Real) ─────
-
-export interface CleanPingRow {
-  ip: string;
-  ok: boolean;
-  ms: number | null;
-  code: number;
-  error?: string;
-}
-
-const PING_CONCURRENCY = 12;
-const PING_MARK = "__WN__";
-const PING_CDN_ONLY_CODES = [401, 403, 407, 429];
-const PING_HTML_RE = /<html|<!doctype|cloudflare|cf-ray/i;
-const PING_CHALLENGE_RE = /^cf-mitigated:\s*challenge/im;
-
-function tcpConnect(ip: string, port: number, timeoutMs = 4000): Promise<{ ok: boolean; ms: number | null }> {
-  return new Promise((resolve) => {
-    const t0 = Date.now();
-    const s = net.connect({ host: ip, port });
-    let done = false;
-    const end = (ok: boolean) => {
-      if (done) return;
-      done = true;
-      s.destroy();
-      resolve({ ok, ms: ok ? Date.now() - t0 : null });
-    };
-    s.setTimeout(timeoutMs);
-    s.once("connect", () => end(true));
-    s.once("timeout", () => end(false));
-    s.once("error", () => end(false));
-  });
-}
-
-/** اندازه‌گیری HTTP (time_total) از طریق یک IP مشخص با دامنه‌ی خنثی CDN. */
-async function httpProbe(
-  ip: string,
-  port: number,
-  host: string,
-  sni: string,
-  path: string,
-): Promise<{ ok: boolean; ms: number | null; code: number }> {
-  const target = `-H 'Host: ${host}' --connect-to '${sni}:${port}:${ip}:${port}' 'https://${sni}:${port}${path}'`;
-  const r = await sh(
-    `curl -sk -D - --max-time 8 -o - -w '\\n${PING_MARK}%{http_code} %{time_total}' ${target} 2>/dev/null`,
-    12000,
-  );
-  const i = r.stdout.lastIndexOf(PING_MARK);
-  const raw = i >= 0 ? r.stdout.slice(0, i) : r.stdout;
-  const [c, t] = (i >= 0 ? r.stdout.slice(i + PING_MARK.length) : "").trim().split(" ");
-  const code = Number(c) || 0;
-  const ms = code && t ? Math.round(Number(t) * 1000) : null;
-  const cut = raw.indexOf("\r\n\r\n");
-  const head = cut >= 0 ? raw.slice(0, cut) : raw;
-  const body = cut >= 0 ? raw.slice(cut + 4, cut + 4004) : "";
-  if (PING_CHALLENGE_RE.test(head)) return { ok: false, ms: null, code };
-  const fromCdn = PING_CDN_ONLY_CODES.includes(code) && PING_HTML_RE.test(body);
-  const ok = code >= 100 && code < 500 && !fromCdn;
-  return { ok, ms: ok ? ms : null, code };
-}
-
-/**
- * تست پینگ همه‌ی آی‌پی‌های ذخیره‌شده‌ی یک (CDN، پروتکل).
- * - tcp: فقط اتصال TCP به IP روی پورت همان پروتکل
- * - http: یک درخواست HTTPS کامل با دامنه‌ی خنثی CDN (time_total)
- * - real: time_starttransfer با همان روش اسکن (probeEndpoint روی xhttp)
- * نتیجه‌ی هر آی‌پی همان‌جا در جدول ذخیره می‌شود تا آخرین وضعیت (پینگ/زمان) به‌روز بماند.
- */
-export async function pingCleanIps(
-  cdn: Cdn,
-  proto: Proto,
-  mode: PingMode,
-): Promise<{ rows: CleanPingRow[]; error?: string }> {
-  const stored = await listCleanIps(cdn, proto);
-  if (!stored.length) return { rows: [] };
-
-  const bridges = await listBridges();
-  let port = 0;
-  for (const b of bridges) {
-    const ps = b.cdn.protocols[proto];
-    if (ps?.enabled && ps.port) {
-      port = ps.port;
-      break;
-    }
-  }
-  if (!port) return { rows: [], error: "پورت این پروتکل روی بریج تنظیم نشده است." };
-
-  const neutral = NEUTRAL[cdn];
-  const rows: CleanPingRow[] = new Array(stored.length);
-
-  for (let i = 0; i < stored.length; i += PING_CONCURRENCY) {
-    const batch = stored.slice(i, i + PING_CONCURRENCY);
-    await Promise.all(
-      batch.map(async (it, k) => {
-        const idx = i + k;
-        let row: CleanPingRow;
-        try {
-          if (mode === "tcp") {
-            const r = await tcpConnect(it.ip, port);
-            row = { ip: it.ip, ok: r.ok, ms: r.ms, code: 0, error: r.ok ? undefined : "timeout" };
-          } else if (mode === "http") {
-            const r = await httpProbe(it.ip, port, neutral.host, neutral.sni, neutral.path);
-            row = { ip: it.ip, ok: r.ok, ms: r.ms, code: r.code, error: r.ok ? undefined : "ناموفق" };
-          } else {
-            const dd: DomainSet = {
-              enabled: true,
-              domain: neutral.host,
-              address: it.ip,
-              host: neutral.host,
-              sni: neutral.sni,
-            };
-            const r = await probeEndpoint(dd, "xhttp", port, neutral.path);
-            row = { ip: it.ip, ok: r.ok, ms: r.ms, code: r.code, error: r.ok ? undefined : "ناموفق" };
-          }
-        } catch {
-          row = { ip: it.ip, ok: false, ms: null, code: 0, error: "خطا" };
-        }
-        rows[idx] = row;
-        // به‌روزرسانی آخرین وضعیت ذخیره‌شده (پینگ موفق یا ناموفق) در جدول
-        await upsertCleanIp(
-          it.ip,
-          cdn,
-          proto,
-          row.ok ? row.ms : null,
-          row.code || it.code || 0,
-        ).catch(() => {});
-      }),
-    );
-  }
-  return { rows };
 }
