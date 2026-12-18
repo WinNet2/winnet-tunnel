@@ -72,6 +72,17 @@ export async function saveProtoSettings(bid: string, patch: unknown): Promise<Pr
 }
 const SHORT: Record<Proto, string> = { ws: "WebSocket", httpupgrade: "HTTPUpgrade", xhttp: "XHTTP" };
 
+/**
+ * متن کوتاه و خوانای نوتیف سوئیچ خودکار پروتکل (برای رویداد و تلگرام).
+ * ارزیابی و عددهای پینگ در لاگ‌های مانیتور می‌مانند ولی در نوتیف تکرار نمی‌شوند.
+ */
+export function protoAutoSwitchText(bridgeName: string, best: Proto, current: Proto | null): string {
+  const better = current
+    ? `پروتکل ${SHORT[best]} از ${SHORT[current]} بهتر بوده`
+    : `پروتکل ${SHORT[best]} بهترین گزینه بوده`;
+  return `بریج «${bridgeName}»: بر اساس آخرین تست، ${better} و سوئیچ به این پروتکل انجام شد.`;
+}
+
 interface Run {
   running: boolean;
   timer?: ReturnType<typeof setInterval>;
@@ -201,7 +212,7 @@ async function protoDecide(b: BridgeRow, protos: Proto[], mon: BridgeMonCfg, set
   await addEvent(
     "ok",
     "proto",
-    tag + `بر اساس میانه‌ی ۳ نمونه در ${rounds} راند پیاپی، ${SHORT[best]} (${bestLat} ms) از ${curLabel} (${curTxt}) بهتر بود؛ پروتکل تانل به ${PROTO_LABEL[best]} سوئیچ شد`,
+    protoAutoSwitchText(b.name, best, current),
   );
 }
 

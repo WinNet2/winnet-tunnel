@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { i18nT, setServerLang } from "@/lib/i18n";
 import { runtimeT } from "@/lib/i18n-runtime";
+import { protoAutoSwitchText } from "@/lib/protomon";
 
 afterEach(() => setServerLang("fa"));
 
@@ -84,5 +85,14 @@ describe("runtime i18n", () => {
     expect(runtimeT("ارزیابی: 1.2.3.4 با میانه‌ی ۳ نمونه 120 ms انتخاب شد.")).toBe("Evaluation: 1.2.3.4 was selected with a median of 3 samples of 120 ms.");
     expect(runtimeT("تغییر لازم است؛ تا ۵ دقیقه بعد از آخرین سوئیچ صبر می‌شود مگر قطع کامل CDN.")).toContain("5 minutes");
     expect(runtimeT("یک اسکن در حال اجراست؛ کمی بعد دوباره تلاش کنید.")).toBe("A scan is already running; try again shortly.");
+  });
+
+  it("formats the concise Telegram protocol auto-switch notice without latency details", () => {
+    const msg = protoAutoSwitchText("هلند", "xhttp", "ws");
+    expect(msg).toBe("بریج «هلند»: بر اساس آخرین تست، پروتکل XHTTP از WebSocket بهتر بوده و سوئیچ به این پروتکل انجام شد.");
+    expect(msg).not.toMatch(/ms|راند|میانه|VLESS/);
+    expect(protoAutoSwitchText("هلند", "httpupgrade", null)).toContain("پروتکل HTTPUpgrade بهترین گزینه بوده");
+    setServerLang("en");
+    expect(runtimeT(msg)).toBe("Bridge «هلند»: Based on the latest test, XHTTP was better than WebSocket, and the tunnel was switched to this protocol.");
   });
 });
