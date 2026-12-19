@@ -22,10 +22,9 @@ export async function panelEnabled(key: NotifKey): Promise<boolean> {
   return (await getNotif()).panel[key];
 }
 
-/** آیا پیشنهاد این نوع باید به ربات تلگرام (با دکمه تأیید و رد) برود؟ */
-export async function telegramSuggestEnabled(kind: "proto" | "cdn"): Promise<boolean> {
-  const t = (await getNotif()).telegram;
-  return kind === "proto" ? t.suggestProto : t.suggestCdn;
+/** آیا پیشنهادهای تأیید/رد باید به ربات تلگرام (با دکمه تأیید و رد) بروند؟ */
+export async function telegramSuggestEnabled(): Promise<boolean> {
+  return (await getNotif()).telegram.suggest;
 }
 
 /**

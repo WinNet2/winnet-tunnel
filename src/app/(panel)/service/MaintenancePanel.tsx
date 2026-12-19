@@ -247,16 +247,16 @@ export default function MaintenancePanel() {
 
       <Card title={i18nT("\u0646\u0648\u0639 \u0627\u0639\u0644\u0627\u0646\u200C\u0647\u0627 (\u067E\u0646\u0644 \u0648 \u062A\u0644\u06AF\u0631\u0627\u0645)")} icon="shield" footer={<button className="btn btn-sm btn-primary" disabled={!!busy} onClick={() => run("notif", () => saveNotifAction(notif), i18nT("\u0627\u0639\u0644\u0627\u0646\u200C\u0647\u0627 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F"))}>
             {busy === "notif" && <Spinner size={14}/>}{" " + i18nT("\u0630\u062E\u06CC\u0631\u0647 \u0627\u0639\u0644\u0627\u0646\u200C\u0647\u0627") + " "}</button>}>
-        <p className="text-xs leading-6 text-slate-500">{i18nT("\u0628\u0631\u0627\u06CC \u0647\u0631 \u0646\u0648\u0639 \u0627\u0639\u0644\u0627\u0646 \u0645\u0634\u062E\u0635 \u06A9\u0646\u06CC\u062F \u062F\u0631 \u067E\u0646\u0644 (Toast/\u067E\u06CC\u0634\u0646\u0647\u0627\u062F) \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0634\u0648\u062F \u06CC\u0627 \u0628\u0647 \u062A\u0644\u06AF\u0631\u0627\u0645 \u0628\u0631\u0633\u062F.")}</p>
+        <p className="text-xs leading-6 text-slate-500">{i18nT("هر دسته را جداگانه برای پنل و تلگرام کنترل کنید؛ رویدادهای اطلاعاتی فقط در پنل نمایش داده می‌شوند و به تلگرام فرستاده نمی‌شوند.")}</p>
         <div className="divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/[0.06]">
-          {NOTIF_KEYS.map((k) => (<div key={k} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
-              <div className="min-w-0">
-                <div className="text-sm text-slate-200">{i18nT(NOTIF_LABEL[k])}</div>
-                <div className="text-xs text-slate-500">{i18nT(NOTIF_HINT[k])}</div>
+          {NOTIF_KEYS.map((k) => (<div key={k} className="flex flex-wrap items-start justify-between gap-2 px-3 py-2.5">
+              <div className="min-w-0 flex-1 basis-48">
+                <div className="break-words text-sm text-slate-200">{i18nT(NOTIF_LABEL[k])}</div>
+                <div className="break-words text-xs leading-5 text-slate-500">{i18nT(NOTIF_HINT[k])}</div>
               </div>
-              <div className="flex items-center gap-2">
-                <button type="button" onClick={() => setNotif({ ...notif, panel: { ...notif.panel, [k]: !notif.panel[k] } })} className={`badge ${notif.panel[k] ? "badge-ok" : "badge-mute"}`}>{" " + i18nT("\u067E\u0646\u0644") + " "}</button>
-                <button type="button" onClick={() => setNotif({ ...notif, telegram: { ...notif.telegram, [k]: !notif.telegram[k] } })} className={`badge ${notif.telegram[k] ? "badge-ok" : "badge-mute"}`}>{" " + i18nT("\u062A\u0644\u06AF\u0631\u0627\u0645") + " "}</button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button type="button" aria-pressed={notif.panel[k]} title={i18nT("نمایش این دسته در پنل")} onClick={() => setNotif({ ...notif, panel: { ...notif.panel, [k]: !notif.panel[k] } })} className={`badge ${notif.panel[k] ? "badge-ok" : "badge-mute"}`}>{" " + i18nT("\u067E\u0646\u0644") + " "}</button>
+                {k !== "info" && (<button type="button" aria-pressed={notif.telegram[k]} title={i18nT("ارسال این دسته به تلگرام")} onClick={() => setNotif({ ...notif, telegram: { ...notif.telegram, [k]: !notif.telegram[k] } })} className={`badge ${notif.telegram[k] ? "badge-ok" : "badge-mute"}`}>{" " + i18nT("\u062A\u0644\u06AF\u0631\u0627\u0645") + " "}</button>)}
               </div>
             </div>))}
         </div>

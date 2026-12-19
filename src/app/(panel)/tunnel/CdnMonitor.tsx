@@ -163,17 +163,15 @@ function SmartSettings({ kind, bridgeId, initial, onData, }: {
         ? i18nT("پیش‌فرض‌ها همان ارزیابی فعلی است: ۳ خطای پیاپی برای قطعی‌شدن، ۳ موفقیت برای بازگشت و ۱۰ دقیقه فاصله بین سوئیچ‌ها.")
         : i18nT("پیش‌فرض‌ها همان ارزیابی فعلی است: ۲۰٪ و ۱۰ms سریع‌تر، ۳ راند تأیید پیاپی و ۱۰ دقیقه فاصله بین سوئیچ‌ها.")}
       </p>
-      <div className="mt-3 grid min-w-0 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-        {fields.map((f) => (<label key={f.key} className="block min-w-0">
-            <span className="mb-1 block text-[0.68rem] text-slate-400">{i18nT(f.label)}</span>
+      <div className="mt-3 flex min-w-0 flex-wrap items-end gap-2">
+        {fields.map((f) => (<label key={f.key} className="flex min-w-[5rem] max-w-[10rem] flex-1 basis-24 flex-col gap-1">
+            <span className="min-w-0 break-words text-[0.66rem] leading-4 text-slate-400">{i18nT(f.label)}</span>
             <input type="number" min={f.min} max={f.max} step={1} className="field ltr h-9 w-full" dir="ltr"
               value={(draft as unknown as Record<string, number>)[f.key]}
               disabled={busy}
               onChange={(e) => setDraft({ ...draft, [f.key]: Number(e.target.value) })}/>
           </label>))}
-      </div>
-      <div className="mt-3 flex justify-end">
-        <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void save()}>
+        <button type="button" className="btn btn-primary btn-sm h-9 shrink-0 self-end" disabled={busy} onClick={() => void save()}>
           {busy ? <Spinner size={14}/> : <Icon name="check" size={14}/>}{" " + i18nT("ذخیره تنظیمات") + " "}
         </button>
       </div>

@@ -17,7 +17,6 @@ import {
   closeSuggestion,
   deleteSuggestionMessage,
   getUpdates,
-  sendConfirmationNotice,
   sendSuggestion,
   type TgUpdate,
 } from "./telegram";
@@ -49,7 +48,7 @@ export async function publishSuggestion(p: { kind: PendingKind; target: string; 
   // The Telegram suggestion itself (with buttons) is the notification there;
   // do not send a second text message for the same suggestion.
   await addEvent("info", p.kind, `${p.title}؛ از نوتیفیکیشن‌ها یا تلگرام تأیید یا رد کنید.`, { telegram: false });
-  if (await telegramSuggestEnabled(p.kind)) {
+  if (await telegramSuggestEnabled()) {
     const t = await sendSuggestion({ id: pending.id, title: p.title, body: p.body }).catch(() => null);
     if (t?.ref) await setPendingTg(pending.id, t.ref);
   }
@@ -115,12 +114,6 @@ export async function resolveSuggestion(id: string, action: "approve" | "reject"
   const r = await applyConfig();
   const result = r.ok ? outcome : `${outcome} (تأیید شد ولی اعمال ناموفق بود.)`;
   await addEvent(r.ok ? "info" : "warn", p.kind, result, { telegram: false });
-  // One confirmation message remains; the previous confirmation is removed
-  // before sending the new one. Panel approvals also report here so the admin
-  // chat never keeps a stale suggestion with buttons.
-  if (p.tg || source === "telegram") {
-    await sendConfirmationNotice(`${r.ok ? "✅" : "⚠️"} WinNet · ${result}`).catch(() => {});
-  }
   return { ok: r.ok, error: r.ok ? undefined : "اعمال ناموفق", msgs: r.msgs };
 }
 

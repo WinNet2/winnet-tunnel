@@ -1874,3 +1874,12 @@ details > summary { min-width: 0; }
   .core-uptime-divider { margin: 0.35rem 0; }
   .app-mobile-head .app-brand-sub { display: none; }
 }
+
+/* Example/placeholder fields use Vazirmatn across the panel (including LTR technical fields). */
+input[placeholder], textarea[placeholder] { font-family: var(--font-sans); }
+
+/* Grouped notification centre */
+.notif-group + .notif-group { margin-top: 0.2rem; border-top: 1px solid rgba(255, 255, 255, 0.055); padding-top: 0.2rem; }
+.notif-group-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.48rem 0.55rem 0.22rem; color: #a8a2c4; font-size: 0.61rem; font-weight: 600; line-height: 1.65; }
+.notif-group-count { flex-shrink: 0; min-width: 1.15rem; padding: 0 0.28rem; border-radius: 999px; background: rgba(255, 255, 255, 0.055); color: #858199; text-align: center; font-family: var(--font-mono); font-size: 0.55rem; line-height: 1.25rem; }
+.notif-group .notif-pending { padding: 0.12rem 0.15rem 0.35rem; }

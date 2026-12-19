@@ -761,6 +761,20 @@ export const EN_UI: Record<string, string> = {
   "برای هر CDN یک کادر دستی جداگانه است؛ هر IP فقط روی همان CDN و همه‌ی پروتکل‌های آن اعمال می‌شود. اگر کادر خالی باشد، همان CDN بهترین IP سالم لیست خودش را جداگانه انتخاب می‌کند. مانیتور Cloudflare فقط سه پروتکل Cloudflare و مانیتور Arvan فقط سه پروتکل Arvan را می‌سنجد.": "Each CDN has its own manual field; an IP applies only to that CDN and all of its protocols. If the field is empty, that CDN independently picks the best healthy IP from its own list. The Cloudflare monitor tests only Cloudflare's three protocols, and the Arvan monitor tests only Arvan's three protocols.",
   "مصرف ترافیک": "Traffic usage",
   "سقف ترافیک پر شده است": "Traffic limit reached",
+  "پیشنهاد سوئیچ پروتکل و CDN": "Protocol and CDN switch suggestions",
+  "قطع و برگشت اتصال CDN و پروتکل": "CDN and protocol connection loss and recovery",
+  "سوئیچ آی‌پی تمیز": "Clean IP switching",
+  "خطاهای سیستمی و پنل": "System and panel errors",
+  "پیشنهادهای منتظر تأیید برای تغییر پروتکل یا CDN": "Pending suggestions to switch protocol or CDN",
+  "قطع‌شدن، برگشت و سوئیچ خودکار CDN، پروتکل، تانل و خروجی‌ها": "CDN, protocol, tunnel, and outbound disconnections, recoveries, and automatic switching",
+  "سوئیچ خودکار و خطاهای مانیتور آی‌پی تمیز": "Clean-IP auto-switching and monitor errors",
+  "خطاها و هشدارهای اعمال کانفیگ، بکاپ، به‌روزرسانی، ترافیک و سرویس": "Errors and warnings from configuration apply, backups, updates, traffic, and services",
+  "گزارش کارهای عادی و رویدادهای اطلاعاتی؛ فقط در پنل": "Routine activity reports and informational events; panel only",
+  "هر دسته را جداگانه برای پنل و تلگرام کنترل کنید؛ رویدادهای اطلاعاتی فقط در پنل نمایش داده می‌شوند و به تلگرام فرستاده نمی‌شوند.": "Control each category separately for the panel and Telegram. Informational events are shown only in the panel and are not sent to Telegram.",
+  "دسته‌بندی‌شده بر اساس نوع اعلان": "Grouped by notification type",
+  "نمایش این دسته در پنل": "Show this category in the panel",
+  "ارسال این دسته به تلگرام": "Send this category to Telegram"
+,
 };
 
 // English copy for template-string UI messages; ⟦n⟧ marks a JS interpolation slot.
@@ -837,5 +851,5 @@ export const EN_TPL: Record<string, string> = {
   "قفل انتخاب دستی ⟦0⟧": "Manual selection lock for ⟦0⟧",
   "تغییر زبان": "Language switch",
   "آی‌پی تمیز دستی ⟦0⟧ (برای همه‌ی پروتکل‌های همین CDN)": "Manual clean IP ⟦0⟧ (for all protocols of this CDN)",
-  "آی‌پی تمیز دستی ⟦0⟧ پاک شد؛ از لیست اسکن‌شده انتخاب می‌شود": "Manual clean IP for ⟦0⟧ cleared; selecting from its scanned list"
+  "آی‌پی تمیز دستی ⟦0⟧ پاک شد؛ از لیست اسکن‌شده انتخاب می‌شود": "Manual clean IP for ⟦0⟧ cleared; selecting from its scanned list",
 };

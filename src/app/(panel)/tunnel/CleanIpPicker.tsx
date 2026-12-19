@@ -326,20 +326,18 @@ export default function CleanIpPicker({ b, onData }: {
       {data && settingsDraft && (<details className="mt-3 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
           <summary className="cursor-pointer list-none text-xs font-semibold text-slate-300">{i18nT("تنظیمات هوشمند سوئیچ خودکار")}</summary>
           <p className="mt-2 text-[0.66rem] leading-5 text-slate-500">{i18nT("این مقادیر برای سوئیچ خودکار هر دو CDN این بریج اعمال می‌شوند؛ هر CDN جداگانه ارزیابی می‌شود. کاندیدها با گرم‌کردن و میانه‌ی ۳ نمونه سنجیده می‌شوند؛ کاندید ناموفق تا مدت تعیین‌شده از انتخاب کنار گذاشته می‌شود.")}</p>
-          <div className="mt-3 grid min-w-0 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-            {NUM_FIELDS.map((f) => (<label key={f.key} className="block min-w-0">
-                <span className="mb-1 block text-[0.68rem] text-slate-400">{i18nT(f.label)}</span>
+          <div className="mt-3 flex min-w-0 flex-wrap items-end gap-2">
+            {NUM_FIELDS.map((f) => (<label key={f.key} className="flex min-w-[5rem] max-w-[10rem] flex-1 basis-24 flex-col gap-1">
+                <span className="min-w-0 break-words text-[0.66rem] leading-4 text-slate-400">{i18nT(f.label)}</span>
                 <input type="number" min={f.min} max={f.max} step={1} className="field ltr h-9 w-full" dir="ltr" value={settingsDraft[f.key]} disabled={!!busy} onChange={(e) => {
                 settingsDirtyRef.current = true;
                 setSettingsDraft({ ...settingsDraft, [f.key]: Number(e.target.value) });
             }}/>
               </label>))}
-          </div>
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[0.65rem] text-slate-500">{i18nT("عدد بهتر بودن: درصد سریع‌تر بودن از IP فعلی همان CDN؛ فاصله و لیست سیاه بر حسب دقیقه.")}</span>
-            <button className="btn btn-primary btn-sm" disabled={!!busy} onClick={() => void saveSettings()}>
+            <button className="btn btn-primary btn-sm h-9 shrink-0 self-end" disabled={!!busy} onClick={() => void saveSettings()}>
               {busy === "settings" ? <Spinner size={14}/> : <Icon name="check" size={14}/>}{" " + i18nT("ذخیره تنظیمات") + " "}</button>
           </div>
+          <p className="mt-2 break-words text-[0.65rem] leading-5 text-slate-500">{i18nT("عدد بهتر بودن: درصد سریع‌تر بودن از IP فعلی همان CDN؛ فاصله و لیست سیاه بر حسب دقیقه.")}</p>
           {data.blacklisted > 0 && (<div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/20 bg-amber-400/[0.05] px-3 py-2 text-[0.68rem] text-amber-200">
               <span>{i18nTV("⟦0⟧ آی‌پی ناموفق موقتاً در لیست سیاه است", data.blacklisted)}</span>
               <button className="btn btn-sm" disabled={!!busy} onClick={() => void clearBlacklist()}>

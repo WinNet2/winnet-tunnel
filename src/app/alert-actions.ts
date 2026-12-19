@@ -6,7 +6,7 @@ import { listPending, type Pending } from "@/lib/alerts";
 import { resolveSuggestion } from "@/lib/tgbot";
 import { recentEvents } from "@/lib/store";
 import { getNotif } from "@/lib/notif";
-import type { NotifKey } from "@/lib/notif-types";
+import { notifCategory, type NotifKey } from "@/lib/notif-types";
 
 export interface AlertEv {
   id: number;
@@ -14,6 +14,8 @@ export interface AlertEv {
   scope: string;
   message: string;
   at: string;
+  /** دسته‌ی اعلان برای گروه‌بندی پنل و کنترل تنظیمات */
+  category: NotifKey;
   /** Background event that should also pop as a toast (not every event). */
   toast: boolean;
 }
@@ -30,7 +32,7 @@ type Res<T = undefined> = { ok: boolean; error?: string; data?: T; msgs?: Msg[] 
  * فقط رویدادهای پس‌زمینه (مانیتورها) به‌صورت نوتیف نمایش داده می‌شوند تا نوتیف کارهای
  * خود کاربر که همان‌جا با notify نشان داده شده‌اند در صفحه‌های دیگر تکرار نشود.
  */
-const BG_SCOPES = new Set(["monitor", "proto", "cdn", "scheduler", "tg", "bot", "update", "quota"]);
+const BG_SCOPES = new Set(["monitor", "proto", "cdn", "cleanip", "scheduler", "tg", "bot", "update", "quota"]);
 function toastable(scope: string, message: string): boolean {
   if (BG_SCOPES.has(scope)) return true;
   // فقط قطع/برگشت خودکار خروجی‌ها پس‌زمینه است؛ روشن/خاموش/حذف/ساخت کار خود کاربر است.
@@ -47,7 +49,7 @@ function toastable(scope: string, message: string): boolean {
 export async function getAlertsAction(sinceId: number): Promise<Res<AlertsData>> {
   await assertAdmin();
   const [pendingRaw, ev, prefs] = await Promise.all([listPending(), recentEvents(60), getNotif()]);
-  const pending = pendingRaw.filter((p) => prefs.panel[p.kind === "proto" ? "suggestProto" : "suggestCdn"]);
+  const pending = prefs.panel.suggest ? pendingRaw : [];
 
   const rows = [...ev].sort((x, y) => x.id - y.id);
   const maxId = rows.length ? rows[rows.length - 1].id : 0;
@@ -55,15 +57,19 @@ export async function getAlertsAction(sinceId: number): Promise<Res<AlertsData>>
   // not swallow each other's notifications. Every page reads the same feed.
   const since = Math.max(0, Number(sinceId) || 0);
   const recent: AlertEv[] = rows
-    .filter((e) => prefs.panel[e.level as NotifKey] !== false)
-    .map((e) => ({
-      id: e.id,
-      level: e.level,
-      scope: e.scope,
-      message: e.message,
-      at: e.createdAt.toISOString(),
-      toast: toastable(e.scope, e.message),
-    }))
+    .map((e) => {
+      const category = notifCategory(e.level, e.scope, e.message);
+      return {
+        id: e.id,
+        level: e.level,
+        scope: e.scope,
+        message: e.message,
+        at: e.createdAt.toISOString(),
+        category,
+        toast: toastable(e.scope, e.message),
+      };
+    })
+    .filter((e) => prefs.panel[e.category])
     .reverse();
   const events = recent.filter((e) => e.id > since && e.toast).reverse();
 

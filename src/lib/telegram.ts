@@ -2,8 +2,8 @@ import { execFile } from "node:child_process";
 import { decryptSecret } from "./secrets";
 import { getTg } from "./maintenance";
 import { getNotif } from "./notif";
+import { notifCategory } from "./notif-types";
 import type { Level } from "./maintenance-types";
-import { getSetting, setSetting } from "./store";
 
 export interface Creds {
   token: string;
@@ -75,11 +75,13 @@ async function tgApi(
   return { ok, desc: desc.split(c.token).join("***"), result };
 }
 
-/** ارسال نوتیفیکیشن پنل به تلگرام. فقط تنظیمات نوتیف (notif) تعیین می‌کند چه سطحی برود. هیچ‌وقت خطا پرتاب نمی‌کند تا حلقه‌ی لاگ ایجاد نشود. */
+/** ارسال رویداد پنل به تلگرام بر اساس دسته‌ی اعلان. رویدادهای اطلاعاتی هرگز به تلگرام نمی‌روند. */
 export async function forwardToTelegram(level: Level, scope: string, message: string) {
   const s = await getTg();
   if (!s.enabled) return;
-  if (!(await getNotif()).telegram[level]) return;
+  const category = notifCategory(level, scope, message);
+  if (category === "info") return;
+  if (!(await getNotif()).telegram[category]) return;
   const c = await creds();
   if (!c) return;
   await tgApi("sendMessage", { text: `${ICON[level]} WinNet · ${scope}\n${message}`.slice(0, 3900) }, undefined, c).catch(() => {});
@@ -170,27 +172,6 @@ export async function deleteSuggestionMessage(ref: TgRef): Promise<TgResult> {
   return tgApi("deleteMessage", { chat_id: ref.chatId, message_id: String(ref.messageId) }, undefined, c);
 }
 
-const LAST_CONFIRM_KEY = "tgLastConfirm";
-
-/**
- * Send a one-message confirmation and remove the previous confirmation first,
- * so only the latest approval result stays in the admin chat. The suggestion
- * message itself is deleted separately by the approval flow.
- */
-export async function sendConfirmationNotice(text: string): Promise<TgResult> {
-  const s = await getTg();
-  if (!s.enabled) return { ok: false, desc: "تلگرام غیرفعال است." };
-  const c = await creds();
-  if (!c) return { ok: false, desc: "توکن یا Chat ID ذخیره نشده است." };
-  const prev = await getSetting<TgRef | null>(LAST_CONFIRM_KEY, null).catch(() => null);
-  if (prev) await deleteSuggestionMessage(prev).catch(() => {});
-  const r = await tgApi("sendMessage", { text: text.slice(0, 3900) }, undefined, c);
-  const mid = (r.result as { message_id?: number } | undefined)?.message_id;
-  if (r.ok && typeof mid === "number") {
-    await setSetting(LAST_CONFIRM_KEY, { chatId: c.chatId, messageId: mid } satisfies TgRef).catch(() => {});
-  }
-  return r;
-}
 
 /** پاسخ به کلیک روی دکمه (برای اینکه علامت لودینگ روی دکمه نماند). */
 export async function answerCallback(id: string, text: string): Promise<TgResult> {
