@@ -1,17 +1,17 @@
-import { addEvent, deleteSetting, getConfig, getSetting, listBridges, setSetting, type BridgeRow } from "./store";
+import { addEvent, deleteSetting, getBridge, getSetting, listBridges, setSetting, type BridgeRow } from "./store";
 import {
   deleteCleanIpRows,
   getBridgeCleanState,
   getCleanMaxPing,
-  isScannedCleanIp,
   listCleanIpSummaries,
-  setBridgeCleanState,
+  setCdnCleanState,
   type BridgeCleanState,
+  type CleanIpSummary,
 } from "./cleanips";
 import { applyConfig } from "./apply";
 import { getBridgeMon } from "./bridgemon";
 import { probeEndpoint, probeProtoEndpoint } from "./netmon";
-import { CDNS, PROTOS, type Cdn, type DomainSet, type Proto } from "./types";
+import { CDN_LABEL, CDNS, PROTOS, type Cdn, type DomainSet, type Proto } from "./types";
 
 export interface CleanRouteHealth {
   cdn: Cdn;
@@ -23,6 +23,8 @@ export interface CleanRouteHealth {
 }
 
 export interface CleanIpHealth {
+  /** CDN این مانیتور؛ هر مانیتور فقط مسیرهای همین CDN را می‌سنجد. */
+  cdn: Cdn;
   ip: string;
   ok: boolean | null;
   latencyMs: number | null;
@@ -78,6 +80,7 @@ export function normalizeCleanSettings(raw: unknown): CleanSettings {
 
 export interface CleanSwitchInfo {
   at: number;
+  cdn?: Cdn;
   from: string;
   to: string;
   ms: number | null;
@@ -90,18 +93,33 @@ export interface CleanSwitchInfo {
   note?: string;
 }
 
-const r = (id: string, route: string) => `${id}:${route}`;
 const OPT_KEY = (bid: string) => `cipstate:${bid}`;
 const INFO_KEY = (bid: string) => `cipinfo:${bid}`;
 const SETTINGS_KEY = (bid: string) => `cipconf:${bid}`;
 const BLACK_KEY = (bid: string) => `cipblack:${bid}`;
 
-interface BridgeCleanRt {
+interface CdnRuntime {
   state: CleanIpHealth | null;
-  lastTick: number;
   pending: { ip: string; rounds: number } | null;
   lastSwitch: number;
+}
+
+interface BridgeCleanRt {
+  cdns: Record<Cdn, CdnRuntime>;
   busy: boolean;
+  again: boolean;
+}
+
+function emptyCdnRuntime(): CdnRuntime {
+  return { state: null, pending: null, lastSwitch: 0 };
+}
+
+function emptyBridgeRt(): BridgeCleanRt {
+  return {
+    cdns: { cloudflare: emptyCdnRuntime(), arvan: emptyCdnRuntime() },
+    busy: false,
+    again: false,
+  };
 }
 
 const g = globalThis as typeof globalThis & {
@@ -118,9 +136,10 @@ const HIGH_STREAK = 3;
 function rtOf(bid: string): BridgeCleanRt {
   let rt = RT.get(bid);
   if (!rt) {
-    rt = { state: null, lastTick: 0, pending: null, lastSwitch: 0, busy: false };
+    rt = emptyBridgeRt();
     RT.set(bid, rt);
   }
+  for (const c of CDNS) if (!rt.cdns[c]) rt.cdns[c] = emptyCdnRuntime();
   return rt;
 }
 
@@ -128,9 +147,11 @@ function dropCleanRt(bid: string) {
   RT.delete(bid);
 }
 
+/** وضعیت زنده‌ی مانیتورهای هر CDN برای یک بریج. */
 export function cleanStatesOf(bid: string): CleanIpHealth[] {
   const rt = RT.get(bid);
-  return rt?.state ? [rt.state] : [];
+  if (!rt) return [];
+  return CDNS.map((c) => rt.cdns[c]?.state).filter((x): x is CleanIpHealth => !!x);
 }
 
 // ───── تنظیمات سوئیچ خودکار ─────
@@ -147,32 +168,37 @@ export async function saveCleanSettings(bid: string, patch: unknown): Promise<Cl
   return next;
 }
 
-// ───── آخرین سوئیچ (پایدار) ─────
+// ───── آخرین سوئیچ هر CDN (پایدار) ─────
 
-export async function getCleanSwitchInfo(bid: string): Promise<CleanSwitchInfo | null> {
-  const raw = await getSetting<unknown>(INFO_KEY(bid), null);
-  if (!raw || typeof raw !== "object") return null;
+export async function getCleanSwitchInfo(bid: string): Promise<Partial<Record<Cdn, CleanSwitchInfo>>> {
+  const raw = await getSetting<unknown>(INFO_KEY(bid), {});
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const o = raw as Record<string, unknown>;
-  if (typeof o.at === "number") return raw as CleanSwitchInfo;
-  // داده‌ی قدیمی به‌صورت نقشه‌ی CDN:پروتکل بود؛ جدیدترین مورد را نمایش می‌دهیم.
-  let latest: CleanSwitchInfo | null = null;
-  for (const v of Object.values(o)) {
-    if (v && typeof v === "object" && typeof (v as CleanSwitchInfo).at === "number") {
-      const cur = v as CleanSwitchInfo;
-      if (!latest || cur.at > latest.at) latest = cur;
-    }
+  // نسخه‌ی ۱٫۶ فقط یک سوئیچ مشترک ذخیره می‌کرد؛ اگر CDN آن مشخص بود نگه می‌داریم.
+  if (typeof o.at === "number") {
+    const cdn = o.cdn;
+    return cdn && (CDNS as readonly string[]).includes(String(cdn)) ? { [cdn as Cdn]: raw as CleanSwitchInfo } : {};
   }
-  return latest;
+  const out: Partial<Record<Cdn, CleanSwitchInfo>> = {};
+  for (const c of CDNS) {
+    const v = o[c];
+    if (v && typeof v === "object" && typeof (v as CleanSwitchInfo).at === "number") out[c] = v as CleanSwitchInfo;
+  }
+  return out;
 }
 
 export async function saveCleanSwitchInfo(bid: string, info: CleanSwitchInfo): Promise<void> {
-  await setSetting(INFO_KEY(bid), info);
-  const rt = rtOf(bid);
-  rt.lastSwitch = Math.max(rt.lastSwitch, info.at);
-  if (rt.state) rt.state.lastSwitchAt = rt.lastSwitch;
+  const cdn = info.cdn;
+  if (!cdn) return;
+  const all = await getCleanSwitchInfo(bid);
+  all[cdn] = { ...info, cdn };
+  await setSetting(INFO_KEY(bid), all);
+  const crt = rtOf(bid).cdns[cdn];
+  crt.lastSwitch = Math.max(crt.lastSwitch, info.at);
+  if (crt.state) crt.state.lastSwitchAt = crt.lastSwitch;
 }
 
-// ───── لیست سیاه موقت کاندیدهای ناموفق ─────
+// ───── لیست سیاه موقت کاندیدهای ناموفق (برای هر CDN جدا) ─────
 
 async function readCleanBlacklist(bid: string): Promise<Record<string, number>> {
   const raw = await getSetting<unknown>(BLACK_KEY(bid), {});
@@ -184,10 +210,10 @@ async function readCleanBlacklist(bid: string): Promise<Record<string, number>> 
   return out;
 }
 
-async function addCleanBlacklist(bid: string, ip: string, minutes: number): Promise<void> {
+async function addCleanBlacklist(bid: string, cdn: Cdn, ip: string, minutes: number): Promise<void> {
   if (minutes <= 0) return;
   const list = await readCleanBlacklist(bid);
-  list[ip] = Date.now() + minutes * 60_000;
+  list[`${cdn}:${ip}`] = Date.now() + minutes * 60_000;
   await setSetting(BLACK_KEY(bid), list).catch(() => undefined);
 }
 
@@ -199,42 +225,45 @@ export async function clearCleanBlacklist(bid: string): Promise<void> {
   await deleteSetting(BLACK_KEY(bid));
 }
 
-export function clearCleanPending(bid: string): void {
+export function clearCleanPending(bid: string, cdns?: Cdn[]): void {
   const rt = RT.get(bid);
   if (!rt) return;
-  rt.pending = null;
-  if (rt.state) {
-    rt.state.pendingIp = undefined;
-    rt.state.pendingRounds = undefined;
+  for (const c of cdns?.length ? cdns : CDNS) {
+    const crt = rt.cdns[c];
+    if (!crt) continue;
+    crt.pending = null;
+    if (crt.state) {
+      crt.state.pendingIp = undefined;
+      crt.state.pendingRounds = undefined;
+    }
   }
 }
 
-// ───── کمکی‌های ارزیابی ─────
+// ───── کمکی‌های مسیر و ارزیابی ─────
 
 interface RouteRef {
   cdn: Cdn;
   proto: Proto;
   port: number;
   path: string;
+  required: boolean;
 }
 
-async function routeSet(b: BridgeRow): Promise<RouteRef[]> {
+/** همه‌ی پروتکل‌های قابل‌تست یک CDN؛ فقط پروتکل‌های روشن در تصمیم سلامت و سوئیچ لازم‌اند. */
+function routesForCdn(b: BridgeRow, cdn: Cdn): RouteRef[] {
+  const d = b.cdn.providers[cdn];
+  if (!d?.enabled || !(d.domain || d.host || d.sni)) return [];
   const out: RouteRef[] = [];
-  const mon = await getBridgeMon(b.id);
-  const offCdns = new Set(mon.cdnOverride);
-  const keepProto = mon.protoActive && b.cdn.protocols[mon.protoActive]?.enabled ? mon.protoActive : null;
-  for (const cdn of CDNS) {
-    if (offCdns.has(cdn)) continue;
-    const d = b.cdn.providers[cdn];
-    if (!d?.enabled || !(d.domain || d.sni)) continue;
-    for (const proto of PROTOS) {
-      if (keepProto && proto !== keepProto) continue;
-      const ps = b.cdn.protocols[proto];
-      if (!ps?.enabled || !ps.port || !ps.path) continue;
-      out.push({ cdn, proto, port: ps.port, path: ps.path });
-    }
+  for (const proto of PROTOS) {
+    const ps = b.cdn.protocols[proto];
+    if (!ps?.port || !ps?.path) continue;
+    out.push({ cdn, proto, port: ps.port, path: ps.path, required: !!ps.enabled });
   }
   return out;
+}
+
+function requiredProtos(routes: RouteRef[]): Proto[] {
+  return routes.filter((x) => x.required).map((x) => x.proto);
 }
 
 function withIp(b: BridgeRow, cdn: Cdn, ip: string): DomainSet {
@@ -256,6 +285,34 @@ async function probeRoute(b: BridgeRow, route: RouteRef, ip: string) {
   }
 }
 
+function pendingRoutes(b: BridgeRow, cdn: Cdn, note = "در حال سنجش"): CleanRouteHealth[] {
+  return routesForCdn(b, cdn).map((r) => ({
+    cdn,
+    proto: r.proto,
+    ok: null,
+    latencyMs: null,
+    code: 0,
+    note: r.required ? note : "پروتکل خاموش",
+  }));
+}
+
+function disabledState(b: BridgeRow, cdn: Cdn, activeIp: string): CleanIpHealth {
+  const now = Date.now();
+  return {
+    cdn,
+    ip: activeIp,
+    ok: false,
+    latencyMs: null,
+    code: 0,
+    fails: 0,
+    highs: 0,
+    checkedAt: now,
+    lastSwitchAt: 0,
+    note: "این CDN خاموش است",
+    routes: routesForCdn(b, cdn).map((r) => ({ cdn, proto: r.proto, ok: null, latencyMs: null, code: 0, note: "CDN خاموش" })),
+  };
+}
+
 interface EvalBest {
   ip: string;
   ms: number;
@@ -263,13 +320,36 @@ interface EvalBest {
   cdn: Cdn;
 }
 
-/** ارزیابی کامل یک کاندید روی همه‌ی مسیرهای فعال بریج با میانه‌ی ۳ نمونه. */
-async function evalCleanCandidate(b: BridgeRow, ip: string, cdn: Cdn, routes: RouteRef[], maxPing: number): Promise<EvalBest | null> {
+/** بدترین (بیشترین) پینگ یک IP ذخیره‌شده برای پروتکل‌های روشن این CDN؛ نامعتبر = null. */
+function storedScore(x: CleanIpSummary, required: Proto[], maxPing: number): number | null {
+  if (!required.length) return null;
+  let worst = 0;
+  for (const p of required) {
+    const ms = x.protocols[p]?.latencyMs;
+    if (ms == null || ms > maxPing) return null;
+    worst = Math.max(worst, ms);
+  }
+  return worst;
+}
+
+function bestStoredForCdn(cdn: Cdn, summaries: CleanIpSummary[], required: Proto[], maxPing: number): { ip: string; ms: number; code: number } | null {
+  let best: { ip: string; ms: number; code: number } | null = null;
+  for (const x of summaries) {
+    if (x.cdn !== cdn) continue;
+    const ms = storedScore(x, required, maxPing);
+    if (ms === null) continue;
+    if (!best || ms < best.ms) best = { ip: x.ip, ms, code: x.code ?? 0 };
+  }
+  return best;
+}
+
+/** ارزیابی کامل یک کاندید فقط روی مسیرهای همین CDN با میانه‌ی ۳ نمونه. */
+async function evalCleanCandidate(b: BridgeRow, cdn: Cdn, ip: string, routes: RouteRef[], maxPing: number): Promise<EvalBest | null> {
   if (!routes.length) return null;
   const results = await Promise.all(
     routes.map(async (route) => {
       try {
-        const r = await probeProtoEndpoint(withIp(b, route.cdn, ip), route.proto, route.port, route.path);
+        const r = await probeProtoEndpoint(withIp(b, cdn, ip), route.proto, route.port, route.path);
         return { route, r };
       } catch {
         return { route, r: { ok: false, ms: null, code: 0, blocked: false } };
@@ -286,8 +366,17 @@ async function evalCleanCandidate(b: BridgeRow, ip: string, cdn: Cdn, routes: Ro
   return { ip, ms: worst, code, cdn };
 }
 
-async function applyActiveIp(b: BridgeRow, rt: BridgeCleanRt, from: string, best: EvalBest, opts: { reason: CleanSwitchInfo["reason"]; rounds: number; note: string }): Promise<boolean> {
-  await setBridgeCleanState(b.id, { activeIp: best.ip });
+async function applyActiveIp(
+  b: BridgeRow,
+  rt: BridgeCleanRt,
+  cdn: Cdn,
+  from: string,
+  best: EvalBest,
+  opts: { reason: CleanSwitchInfo["reason"]; rounds: number; note: string },
+): Promise<boolean> {
+  const crt = rt.cdns[cdn];
+  const prevState = crt.state;
+  await setCdnCleanState(b.id, cdn, { activeIp: best.ip });
   let res: { ok: boolean };
   try {
     res = await applyConfig();
@@ -295,65 +384,81 @@ async function applyActiveIp(b: BridgeRow, rt: BridgeCleanRt, from: string, best
     res = { ok: false };
   }
   if (!res.ok) {
-    await setBridgeCleanState(b.id, { activeIp: from }).catch(() => undefined);
-    if (rt.state) rt.state.note = "اعمال سوئیچ ناموفق بود، به IP قبلی برگشت";
-    rt.pending = null;
+    await setCdnCleanState(b.id, cdn, { activeIp: from }).catch(() => undefined);
+    if (crt.state) crt.state.note = "اعمال سوئیچ ناموفق بود، به IP قبلی برگشت";
+    crt.pending = null;
     return false;
   }
   const now = Date.now();
   const info: CleanSwitchInfo = {
     at: now,
+    cdn,
     from,
     to: best.ip,
     ms: best.ms,
-    fromMs: rt.state?.latencyMs ?? null,
+    fromMs: prevState?.latencyMs ?? null,
     rounds: opts.rounds,
     reason: opts.reason,
-    source: "auto",
+    source: opts.reason === "manual" ? "manual" : "auto",
     note: opts.note,
   };
   await saveCleanSwitchInfo(b.id, info).catch(() => undefined);
-  rt.lastSwitch = now;
-  rt.pending = null;
-  rt.state = {
+  crt.lastSwitch = now;
+  crt.pending = null;
+  const required = routesForCdn(b, cdn).filter((x) => x.required);
+  crt.state = {
+    cdn,
     ip: best.ip,
-    ok: true,
-    latencyMs: best.ms,
+    ok: null,
+    latencyMs: null,
     code: best.code,
     fails: 0,
     highs: 0,
     checkedAt: now,
     lastSwitchAt: now,
-    note: opts.note,
-    routes: [],
-    pendingIp: undefined,
-    pendingRounds: undefined,
+    note: "آی‌پی جایگزین اعمال شد؛ در انتظار ارزیابی نمونه",
+    routes: pendingRoutes(b, cdn).map((r) => ({
+      ...r,
+      note: required.some((q) => q.proto === r.proto) ? "در حال سنجش" : r.note,
+    })),
   };
   await addEvent(
     "ok",
     "cleanip",
-    `آی‌پی تمیز ${from || "—"} بریج «${b.name}» به ${best.ip} سوئیچ شد (${best.ms} ms)`,
+    `آی‌پی تمیز ${cdn} بریج «${b.name}» به ${best.ip} سوئیچ شد (${best.ms} ms)`,
   ).catch(() => undefined);
+  // بلافاصله بعد از پایان همین چرخه، IP جدید با نمونه‌های تازه سنجیده شود.
+  rt.again = true;
   return true;
 }
 
-async function chooseCandidate(b: BridgeRow, rt: BridgeCleanRt, routes: RouteRef[], settings: CleanSettings, currentIp: string, maxPing: number): Promise<EvalBest | null> {
+async function chooseCandidate(
+  b: BridgeRow,
+  rt: BridgeCleanRt,
+  cdn: Cdn,
+  routes: RouteRef[],
+  settings: CleanSettings,
+  currentIp: string,
+  maxPing: number,
+): Promise<EvalBest | null> {
   const blocked = await readCleanBlacklist(b.id);
   const summaries = await listCleanIpSummaries();
-  const seen = new Set<string>();
+  const required = requiredProtos(routes);
   const cands = summaries
-    .filter((x) => x.ip !== currentIp && !blocked[x.ip] && !seen.has(x.ip) && seen.add(x.ip))
-    .filter((x) => b.cdn.providers[x.cdn]?.enabled && (b.cdn.providers[x.cdn].domain || b.cdn.providers[x.cdn].sni))
-    .sort((x, y) => (x.latencyMs ?? 99999) - (y.latencyMs ?? 99999))
-    .slice(0, settings.maxCandidates);
+    .filter((x) => x.cdn === cdn && x.ip !== currentIp && !blocked[`${cdn}:${x.ip}`])
+    .map((x) => ({ x, ms: storedScore(x, required, maxPing) }))
+    .filter((v): v is { x: CleanIpSummary; ms: number } => v.ms !== null)
+    .sort((a, y) => a.ms - y.ms)
+    .slice(0, settings.maxCandidates)
+    .map((v) => v.x);
 
   let best: EvalBest | null = null;
   for (const cand of cands) {
-    const ev = await evalCleanCandidate(b, cand.ip, cand.cdn, routes, maxPing);
+    const ev = await evalCleanCandidate(b, cdn, cand.ip, routes.filter((r) => r.required), maxPing);
     if (!ev) {
-      await addCleanBlacklist(b.id, cand.ip, settings.blacklistMin);
-      // کاندید ناموفق از لیست حذف می‌شود تا دوباره انتخاب نشود.
-      await deleteCleanIpRows(cand.ip).catch(() => undefined);
+      await addCleanBlacklist(b.id, cdn, cand.ip, settings.blacklistMin);
+      // کاندید ناموفق همان CDN از لیست حذف می‌شود تا دوباره انتخاب نشود.
+      await deleteCleanIpRows(cand.ip, cdn).catch(() => undefined);
       continue;
     }
     if (!best || ev.ms < best.ms) best = ev;
@@ -361,188 +466,201 @@ async function chooseCandidate(b: BridgeRow, rt: BridgeCleanRt, routes: RouteRef
   return best;
 }
 
-async function pickInitial(b: BridgeRow, rt: BridgeCleanRt, routes: RouteRef[], settings: CleanSettings, maxPing: number): Promise<boolean> {
-  const summaries = await listCleanIpSummaries();
-  if (!summaries.length) {
-    rt.state = {
-      ip: "",
+// ───── مانیتور مستقل هر CDN ─────
+
+async function tickCdn(b: BridgeRow, rt: BridgeCleanRt, cdn: Cdn): Promise<void> {
+  const crt = rt.cdns[cdn];
+  const settings = await getCleanSettings(b.id);
+  const state: BridgeCleanState = await getBridgeCleanState(b.id);
+  const maxPing = await getCleanMaxPing();
+  const prov = b.cdn.providers[cdn];
+  const routes = routesForCdn(b, cdn);
+  const required = routes.filter((x) => x.required);
+  let activeIp = state.cdns[cdn].activeIp || "";
+
+  if (!prov?.enabled || !(prov.domain || prov.host || prov.sni)) {
+    crt.state = disabledState(b, cdn, activeIp);
+    crt.pending = null;
+    return;
+  }
+  if (!required.length) {
+    crt.state = {
+      cdn,
+      ip: activeIp,
       ok: null,
       latencyMs: null,
       code: 0,
       fails: 0,
       highs: 0,
       checkedAt: Date.now(),
-      lastSwitchAt: rt.lastSwitch,
-      note: "هنوز آی‌پی تمیزی اسکن نشده است؛ از صفحه‌ی «آی‌پی تمیز» در منو اسکن کنید.",
-      routes: [],
+      lastSwitchAt: crt.lastSwitch,
+      note: "هیچ پروتکل فعالی برای این CDN وجود ندارد",
+      routes: routes.map((r) => ({ cdn, proto: r.proto, ok: null, latencyMs: null, code: 0, note: "پروتکل خاموش" })),
     };
-    return false;
+    crt.pending = null;
+    return;
   }
-  const best = await chooseCandidate(b, rt, routes, { ...settings, maxCandidates: Math.max(settings.maxCandidates, 3) }, "", maxPing);
-  if (!best) {
-    rt.state = {
-      ip: "",
-      ok: null,
-      latencyMs: null,
-      code: 0,
-      fails: 0,
-      highs: 0,
-      checkedAt: Date.now(),
-      lastSwitchAt: rt.lastSwitch,
-      note: "هیچ جایگزین سالمی پیدا نشد",
-      routes: [],
-    };
-    return false;
-  }
-  const note = `ارزیابی: ${best.ip} با میانه‌ی ۳ نمونه ${best.ms} ms انتخاب شد.`;
-  return applyActiveIp(b, rt, "", best, { reason: "initial", rounds: 1, note });
-}
 
-// ───── مانیتور ─────
-
-async function tickBridge(b: BridgeRow): Promise<void> {
-  const rt = rtOf(b.id);
-  if (rt.busy) return;
-  rt.busy = true;
-  try {
-    const settings = await getCleanSettings(b.id);
-    const state: BridgeCleanState = await getBridgeCleanState(b.id);
-    const routes = await routeSet(b);
-    const maxPing = await getCleanMaxPing();
-    const info = await getCleanSwitchInfo(b.id);
-    if (info && info.at > rt.lastSwitch) rt.lastSwitch = info.at;
-    let activeIp = state.activeIp || state.manualIp || "";
-
-    if (!routes.length) {
-      rt.state = {
-        ip: activeIp,
+  // اگر هنوز IP فعالی برای این CDN نیست، سریع‌ترین IP ذخیره‌شده‌ی همان CDN جایگزین و اعمال می‌شود.
+  if (!activeIp) {
+    const summaries = await listCleanIpSummaries();
+    const picked = bestStoredForCdn(cdn, summaries, requiredProtos(routes), maxPing);
+    if (!picked) {
+      crt.state = {
+        cdn,
+        ip: "",
         ok: false,
         latencyMs: null,
         code: 0,
         fails: 0,
         highs: 0,
         checkedAt: Date.now(),
-        lastSwitchAt: rt.lastSwitch,
-        note: "پروتکل/دامنه غیرفعال",
-        routes: [],
+        lastSwitchAt: crt.lastSwitch,
+        note: "هنوز آی‌پی تمیزی برای این CDN اسکن نشده است",
+        routes: pendingRoutes(b, cdn, "بدون آی‌پی"),
       };
+      crt.pending = null;
       return;
     }
+    await applyActiveIp(b, rt, cdn, "", { ip: picked.ip, ms: picked.ms, code: picked.code, cdn }, {
+      reason: "initial",
+      rounds: 1,
+      note: `${picked.ip} با میانه‌ی ۳ نمونه ${picked.ms} ms انتخاب شد.`,
+    });
+    return;
+  }
 
-    // کادر دستی خالی است (یا هنوز آی‌پی خودکاری انتخاب نشده): بهترین آی‌پی اسکن‌شده انتخاب می‌شود.
-    if (!activeIp) {
-      await pickInitial(b, rt, routes, settings, maxPing);
-      return;
+  // تست همه‌ی مسیرهای قابل‌تست این CDN (سه پروتکل) روی IP فعال همین CDN.
+  const routeResults = await Promise.all(
+    routes.map(async (route): Promise<CleanRouteHealth> => {
+      const res = await probeRoute(b, route, activeIp);
+      return {
+        cdn,
+        proto: route.proto,
+        ok: res.ok && res.ms !== null,
+        latencyMs: res.ms,
+        code: res.code ?? 0,
+        note: res.ok ? "" : res.blocked ? "چالش امنیتی CDN" : route.required ? "قطع" : "پروتکل خاموش",
+      };
+    }),
+  );
+  const reqResults = routeResults.filter((r) => required.some((q) => q.proto === r.proto));
+  const okAll = reqResults.length > 0 && reqResults.every((x) => x.ok === true && x.latencyMs !== null);
+  const maxRouteMs = okAll ? Math.max(0, ...reqResults.map((x) => x.latencyMs ?? 0)) : null;
+  const high = okAll && maxRouteMs !== null && maxRouteMs > maxPing;
+  const prev = crt.state;
+  const sameIp = prev?.ip === activeIp;
+  const st: CleanIpHealth = {
+    cdn,
+    ip: activeIp,
+    ok: okAll,
+    latencyMs: maxRouteMs,
+    code: reqResults.find((x) => x.ok !== true)?.code ?? reqResults[0]?.code ?? 0,
+    fails: okAll ? 0 : (sameIp ? prev?.fails ?? 0 : 0) + 1,
+    highs: high ? (sameIp ? prev?.highs ?? 0 : 0) + 1 : 0,
+    checkedAt: Date.now(),
+    lastSwitchAt: crt.lastSwitch,
+    note: !okAll
+      ? reqResults.some((x) => x.code === 403 || x.code === 429) ? "چالش امنیتی CDN" : "قطع"
+      : high
+        ? `تأخیر بالا (${maxRouteMs} ms)`
+        : "آی‌پی فعال این CDN سالم است",
+    routes: routeResults,
+  };
+  crt.state = st;
+
+  const dead = st.fails >= DOWN_FAILS;
+  const highStreak = st.highs >= HIGH_STREAK;
+
+  if (!okAll) {
+    if (st.fails >= DOWN_FAILS) {
+      // IP قطع‌شده فقط از لیست همین CDN حذف می‌شود.
+      await deleteCleanIpRows(activeIp, cdn).catch(() => undefined);
     }
+    crt.pending = null;
+    st.pendingIp = undefined;
+    st.pendingRounds = undefined;
+  }
 
-    const prevState = rt.state;
-    const sameIp = prevState?.ip === activeIp;
-    const routeResults = await Promise.all(
-      routes.map(async (route): Promise<CleanRouteHealth> => {
-        const res = await probeRoute(b, route, activeIp);
-        return {
-          cdn: route.cdn,
-          proto: route.proto,
-          ok: res.ok && res.ms !== null ? true : false,
-          latencyMs: res.ms,
-          code: res.code ?? 0,
-          note: res.ok ? "" : "قطع",
-        };
-      }),
-    );
-    const okAll = routeResults.every((x) => x.ok === true && x.latencyMs !== null);
-    const maxRouteMs = okAll ? Math.max(0, ...routeResults.map((x) => x.latencyMs ?? 0)) : null;
-    const high = okAll && maxRouteMs !== null && maxRouteMs > maxPing;
-    const st: CleanIpHealth = {
-      ip: activeIp,
-      ok: okAll,
-      latencyMs: maxRouteMs,
-      code: routeResults.find((x) => !x.ok)?.code ?? routeResults[0]?.code ?? 0,
-      fails: okAll ? 0 : (sameIp ? prevState?.fails ?? 0 : 0) + 1,
-      highs: high ? (sameIp ? prevState?.highs ?? 0 : 0) + 1 : 0,
-      checkedAt: Date.now(),
-      lastSwitchAt: rt.lastSwitch,
-      note: !okAll
-        ? "قطع"
-        : high
-          ? `تأخیر بالا (${maxRouteMs} ms)`
-          : "آی‌پی فعلی سالم است",
-      routes: routeResults,
-    };
-    rt.state = st;
+  if (!state.auto) {
+    crt.pending = null;
+    st.pendingIp = undefined;
+    st.pendingRounds = undefined;
+    return;
+  }
 
-    const dead = st.fails >= DOWN_FAILS;
-    const highStreak = st.highs >= HIGH_STREAK;
+  // در بازه‌ی cooldown فقط قطع کامل IP اجازه‌ی سوئیچ فوری می‌دهد.
+  if (!dead && settings.cooldownMin > 0 && Date.now() - crt.lastSwitch < settings.cooldownMin * 60_000) {
+    if (highStreak) st.note = `تغییر لازم است؛ تا ${settings.cooldownMin} دقیقه بعد از آخرین سوئیچ صبر می‌شود مگر قطع کامل IP.`;
+    crt.pending = null;
+    st.pendingIp = undefined;
+    st.pendingRounds = undefined;
+    return;
+  }
 
-    if (!okAll) {
-      if (st.fails >= DOWN_FAILS && (await isScannedCleanIp(activeIp))) {
-        // آی‌پی قطع‌شده از لیست اسکن‌شده‌ها هم حذف می‌شود.
-        await deleteCleanIpRows(activeIp).catch(() => undefined);
-      }
-      rt.pending = null;
-      st.pendingIp = undefined;
-      st.pendingRounds = undefined;
+  const best = await chooseCandidate(b, rt, cdn, routes, settings, activeIp, maxPing);
+  if (!best) {
+    st.note = "هیچ جایگزین سالمی برای این CDN پیدا نشد";
+    crt.pending = null;
+    st.pendingIp = undefined;
+    st.pendingRounds = undefined;
+    return;
+  }
+
+  const curMs = st.latencyMs;
+  const better = settings.betterPct / 100;
+  const enough = dead || highStreak || curMs === null || (best.ms <= curMs * (1 - better) && curMs - best.ms >= settings.minGainMs);
+  if (!enough) {
+    st.note = `${best.ip} (میانه‌ی ۳ نمونه: ${best.ms} ms) به‌اندازه‌ی کافی از ${activeIp} (${curMs ?? "—"} ms) سریع‌تر نیست (حداقل ${settings.betterPct}٪ و ${settings.minGainMs} ms).`;
+    crt.pending = null;
+    st.pendingIp = undefined;
+    st.pendingRounds = undefined;
+    return;
+  }
+
+  const rounds = crt.pending?.ip === best.ip ? crt.pending.rounds + 1 : 1;
+  crt.pending = { ip: best.ip, rounds };
+  const need = dead ? 1 : settings.confirmRounds;
+  if (rounds < need) {
+    st.pendingIp = best.ip;
+    st.pendingRounds = rounds;
+    st.note = `${best.ip} (میانه‌ی ۳ نمونه: ${best.ms} ms) از ${activeIp} (${curMs ?? "قطع"}) بهتر است؛ تأیید ${rounds} از ${need} راند.`;
+    return;
+  }
+
+  const evalNote = dead
+    ? `ارزیابی: ${activeIp} قطع بود؛ ${best.ip} با میانه‌ی ۳ نمونه ${best.ms} ms در ${rounds} راند تأیید شد.`
+    : `ارزیابی: ${best.ip} با میانه‌ی ۳ نمونه ${best.ms} ms در ${rounds} راند پیاپی از ${activeIp} (${curMs ?? "—"} ms) بهتر بود.`;
+  await applyActiveIp(b, rt, cdn, activeIp, best, {
+    reason: dead ? "down" : highStreak ? "high" : "better",
+    rounds,
+    note: `سوئیچ خودکار ${CDN_LABEL[cdn]} به ${best.ip} (${best.ms} ms) — ${evalNote}`,
+  });
+}
+
+async function tickBridge(b: BridgeRow, only?: Cdn[]): Promise<void> {
+  const rt = rtOf(b.id);
+  if (rt.busy) {
+    rt.again = true;
+    return;
+  }
+  rt.busy = true;
+  try {
+    const info = await getCleanSwitchInfo(b.id);
+    for (const c of CDNS) {
+      const at = info[c]?.at ?? 0;
+      if (at > rt.cdns[c].lastSwitch) rt.cdns[c].lastSwitch = at;
+      const st = rt.cdns[c].state;
+      if (st && !st.lastSwitchAt) st.lastSwitchAt = rt.cdns[c].lastSwitch;
     }
-
-    if (!state.auto) {
-      rt.pending = null;
-      st.pendingIp = undefined;
-      st.pendingRounds = undefined;
-      return;
-    }
-
-    // وقتی IP فعلی سالم است هم کاندید سریع‌تر ارزیابی می‌شود؛ اما در بازه‌ی cooldown
-    // فقط قطع کامل IP اجازه‌ی سوئیچ فوری می‌دهد.
-    if (!dead && settings.cooldownMin > 0 && Date.now() - rt.lastSwitch < settings.cooldownMin * 60_000) {
-      if (highStreak)
-        st.note = `تغییر لازم است؛ تا ${settings.cooldownMin} دقیقه بعد از آخرین سوئیچ صبر می‌شود مگر قطع کامل IP.`;
-      rt.pending = null;
-      st.pendingIp = undefined;
-      st.pendingRounds = undefined;
-      return;
-    }
-
-    const best = await chooseCandidate(b, rt, routes, settings, activeIp, maxPing);
-    if (!best) {
-      st.note = "هیچ جایگزین سالمی پیدا نشد";
-      rt.pending = null;
-      st.pendingIp = undefined;
-      st.pendingRounds = undefined;
-      return;
-    }
-
-    const curMs = st.latencyMs;
-    const better = settings.betterPct / 100;
-    const enough =
-      dead ||
-      highStreak ||
-      curMs === null ||
-      (best.ms <= curMs * (1 - better) && curMs - best.ms >= settings.minGainMs);
-    if (!enough) {
-      st.note = `${best.ip} (میانه‌ی ۳ نمونه: ${best.ms} ms) به‌اندازه‌ی کافی از ${activeIp} (${curMs ?? "—"} ms) سریع‌تر نیست (حداقل ${settings.betterPct}٪ و ${settings.minGainMs} ms).`;
-      rt.pending = null;
-      st.pendingIp = undefined;
-      st.pendingRounds = undefined;
-      return;
-    }
-
-    const rounds = (rt.pending?.rounds ?? 0) + 1;
-    rt.pending = { ip: best.ip, rounds };
-    const need = dead ? 1 : settings.confirmRounds;
-    if (rounds < need) {
-      st.pendingIp = best.ip;
-      st.pendingRounds = rounds;
-      st.note = `${best.ip} (میانه‌ی ۳ نمونه: ${best.ms} ms) از ${activeIp} (${curMs ?? "قطع"}) بهتر است؛ تأیید ${rounds} از ${need} راند.`;
-      return;
-    }
-
-    const evalNote = dead
-      ? `ارزیابی: ${activeIp} قطع بود؛ ${best.ip} با میانه‌ی ۳ نمونه ${best.ms} ms در ${rounds} راند تأیید شد.`
-      : `ارزیابی: ${best.ip} با میانه‌ی ۳ نمونه ${best.ms} ms در ${rounds} راند پیاپی از ${activeIp} (${curMs ?? "—"} ms) بهتر بود.`;
-    await applyActiveIp(b, rt, activeIp, best, { reason: dead ? "down" : "high", rounds, note: `سوئیچ خودکار به ${best.ip} (${best.ms} ms) — ${evalNote}` });
+    const targets = only?.length ? only : CDNS;
+    for (const c of targets) await tickCdn(b, rt, c).catch(() => undefined);
   } finally {
-    rt.lastTick = Date.now();
     rt.busy = false;
+    if (rt.again) {
+      rt.again = false;
+      setTimeout(() => void tickBridge(b), 80);
+    }
   }
 }
 
@@ -551,7 +669,6 @@ export async function cleanTick(): Promise<void> {
   g.__winnetCleanMonRun = true;
   try {
     const rows = await listBridges();
-    if ((await getConfig()).role !== "kharej") return;
     const alive = new Set(rows.map((x) => x.id));
     for (const k of [...RT.keys()]) if (!alive.has(k)) RT.delete(k);
     for (const b of rows) await tickBridge(b).catch(() => undefined);
@@ -562,9 +679,87 @@ export async function cleanTick(): Promise<void> {
   }
 }
 
-export async function cleanTickFor(bid: string): Promise<void> {
+/** ارزیابی فوری یک بریج (یا فقط یک CDN مشخص)؛ معمولاً به‌صورت background صدا زده می‌شود. */
+export async function cleanTickFor(bid: string, cdns?: Cdn[]): Promise<void> {
   const b = (await listBridges()).find((x) => x.id === bid);
-  if (b) await tickBridge(b).catch(() => undefined);
+  if (b) await tickBridge(b, cdns).catch(() => undefined);
+}
+
+/**
+ * بعد از سوئیچ CDN، انتخاب دستی CDN، روشن‌شدن CDN یا تغییر IP دستی:
+ * اگر CDN آی‌پی فعال ندارد، سریع‌ترین IP ذخیره‌شده‌ی همان CDN را جایگزین و اعمال می‌کند،
+ * وضعیت را «در حال سنجش نمونه» می‌گذارد و ارزیابی را در پس‌زمینه شروع می‌کند.
+ */
+export async function handleCdnSelectionChanged(bid: string, cdns?: Cdn[]): Promise<void> {
+  const b = await getBridge(bid);
+  if (!b) return;
+  const mon = await getBridgeMon(bid);
+  const state = await getBridgeCleanState(bid);
+  const maxPing = await getCleanMaxPing();
+  const summaries = await listCleanIpSummaries();
+  const requested = cdns?.length ? cdns : CDNS.filter((c) => b.cdn.providers[c]?.enabled && !mon.cdnOverride.includes(c));
+  const rt = rtOf(bid);
+  // CDNهای خاموش‌شده بلافاصله در کارت خودشان «خاموش» نمایش داده شوند.
+  for (const cdn of requested) {
+    const d = b.cdn.providers[cdn];
+    if (!d?.enabled || !(d.domain || d.host || d.sni)) {
+      rt.cdns[cdn].state = disabledState(b, cdn, state.cdns[cdn].activeIp || "");
+      rt.cdns[cdn].pending = null;
+    }
+  }
+  const targets = requested.filter((c) => {
+    const d = b.cdn.providers[c];
+    return !!d?.enabled && !!(d.domain || d.host || d.sni);
+  });
+  if (!targets.length) return;
+  let stateChanged = false;
+
+  for (const cdn of targets) {
+    const crt = rt.cdns[cdn];
+    const routes = routesForCdn(b, cdn);
+    const required = requiredProtos(routes);
+    let ip = state.cdns[cdn].activeIp || "";
+    if (!ip && required.length) {
+      // ابتدا IP معتبر از همان CDN؛ اگر نبود، سریع‌ترین گزینه‌ی ذخیره‌شده‌ی همان CDN جایگزین می‌شود.
+      const picked = bestStoredForCdn(cdn, summaries, required, maxPing);
+      if (picked) {
+        ip = picked.ip;
+        state.cdns[cdn].activeIp = ip;
+        await setCdnCleanState(bid, cdn, { activeIp: ip });
+        stateChanged = true;
+        await saveCleanSwitchInfo(bid, {
+          at: Date.now(),
+          cdn,
+          from: "",
+          to: ip,
+          ms: picked.ms,
+          reason: "initial",
+          source: "auto",
+          note: `${ip} با میانه‌ی ۳ نمونه ${picked.ms} ms برای ${CDN_LABEL[cdn]} انتخاب شد؛ در انتظار ارزیابی نمونه.`,
+        }).catch(() => undefined);
+      }
+    }
+    crt.pending = null;
+    crt.state = {
+      cdn,
+      ip,
+      ok: null,
+      latencyMs: null,
+      code: 0,
+      fails: 0,
+      highs: 0,
+      checkedAt: Date.now(),
+      lastSwitchAt: crt.lastSwitch,
+      note: ip ? "در حال سنجش نمونه‌های جدید..." : "هنوز آی‌پی تمیزی برای این CDN اسکن نشده است",
+      routes: pendingRoutes(b, cdn, ip ? "در حال سنجش" : "بدون آی‌پی"),
+    };
+    // اگر هنوز IP فعالی نداشت و چیزی پیدا نشد، مانیتور در چرخه‌ی بعدی جایگزین را انتخاب می‌کند.
+  }
+
+  if (stateChanged) {
+    await applyConfig().catch(() => undefined);
+  }
+  void cleanTickFor(bid, targets);
 }
 
 /** حذف کامل تنظیمات و حافظه‌ی مانیتور آی‌پی تمیز یک بریج. */

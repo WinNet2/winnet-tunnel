@@ -758,12 +758,6 @@ export const EN_UI: Record<string, string> = {
   "آی‌پی‌های تمیز ذخیره‌شده": "Saved clean IPs",
   "هنوز آی‌پی تمیزی اسکن نشده است؛ از بالای همین صفحه اسکن کنید.": "No clean IP has been scanned yet; start a scan above.",
   "همه‌ی آی‌پی‌های تمیز ذخیره‌شده برای همه‌ی CDNها و پروتکل‌ها حذف می‌شوند.": "All saved clean IPs for every CDN and protocol will be deleted.",
-  "این مرورگر از اعلان وب پشتیبانی نمی‌کند.": "This browser does not support web notifications.",
-  "اعلان مرورگر فعال است": "Browser notifications are enabled",
-  "اعلان مرورگر بسته است؛ از تنظیمات مرورگر اجازه دهید.": "Browser notifications are blocked; allow them in your browser settings.",
-  "اعلان ویندوز و گوشی را فعال کنید": "Enable Windows and mobile notifications",
-  "فعال‌سازی اعلان مرورگر": "Enable browser notifications",
-  "اعلان مرورگر فعال شد.": "Browser notifications enabled.",
 };
 
 // English copy for template-string UI messages; ⟦n⟧ marks a JS interpolation slot.

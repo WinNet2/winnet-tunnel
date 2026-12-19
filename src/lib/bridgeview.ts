@@ -3,7 +3,7 @@ import { getBridgeMon } from "./bridgemon";
 import { getReportLink, isPortalRevoked } from "./bridgemon";
 import { cdnViewOf, getCdnSettings, type CdnSettings } from "./netmon";
 import { getProtoSettings, protoViewOf, type ProtoSettings } from "./protomon";
-import { getEffectiveCleanIp } from "./cleanips";
+import { getEffectiveCleanIps } from "./cleanips";
 import { listBridges } from "./store";
 import { CDNS, CDN_LABEL, PROTOS, type Cdn, type Proto } from "./types";
 
@@ -44,8 +44,8 @@ export interface BridgeMonView {
     note: string;
     settings: ProtoSettings;
   };
-  /** آی‌پی تمیز مشترک فعلی بریج برای همه‌ی CDNها و پروتکل‌ها. */
-  cleanIp: string;
+  /** آی‌پی تمیز فعال هر CDN (برای هر سه پروتکل همان CDN). */
+  cleanIps: Record<Cdn, string>;
   live: boolean;
   /** روی بریج: پورتال گزارش این بریج را رد کرده (لوکیشن حذف شده یا UUID چرخیده). */
   portalRevoked?: boolean;
@@ -104,7 +104,7 @@ export async function buildBridgeViews(): Promise<BridgeMonView[]> {
         note: pv.note,
         settings: await getProtoSettings(b.id),
       },
-      cleanIp: await getEffectiveCleanIp(b.id),
+      cleanIps: await getEffectiveCleanIps(b.id),
       live: !!bridgeLive(b.id) && !revoked,
       portalRevoked: revoked,
       portalMessage: revoked ? link?.message : undefined,

@@ -43,6 +43,21 @@ const COPY = {
   },
 } as const;
 
+/** Uptime readable for a professional live header: 12d 04h 07m / 04h 07m / 07m 12s. */
+function formatUptimeLong(sec: number | null): string {
+  if (sec === null || !Number.isFinite(sec)) return "—";
+  const total = Math.max(0, Math.floor(sec));
+  const d = Math.floor(total / 86400);
+  const h = Math.floor((total % 86400) / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const p = (n: number) => String(n).padStart(2, "0");
+  if (d > 0) return `${d}d ${p(h)}h ${p(m)}m`;
+  if (h > 0) return `${p(h)}h ${p(m)}m`;
+  if (m > 0) return `${p(m)}m ${p(s)}s`;
+  return `${s}s`;
+}
+
 type InstallPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };
 
 export default function Shell({ role, username, serverName, lang, uptime: initialUptime, children }: {
@@ -225,6 +240,8 @@ export default function Shell({ role, username, serverName, lang, uptime: initia
             <span className="app-desktop-page">{title}</span>
           </div>
           <div className="app-topbar-actions">
+            <NotificationBell />
+            <span className="app-role-chip app-role-top"><span className={`dot ${role === "iran" ? "text-cyan-300" : "text-violet-300"}`} />{roleLabel}</span>
             <button type="button" className="app-head-btn" disabled={!!headBusy} onClick={() => void headerServiceAction("reapply")}
               aria-label={i18nT("اعمال مجدد")} title={i18nT("اعمال مجدد")}>
               {headBusy === "reapply" ? <Spinner size={13}/> : <Icon name="bolt" size={15}/>}
@@ -235,12 +252,27 @@ export default function Shell({ role, username, serverName, lang, uptime: initia
               {headBusy === "restart" ? <Spinner size={13}/> : <Icon name="refresh" size={15}/>}
               <span className="app-head-btn-label">{i18nT("اعمال و ری‌استارت")}</span>
             </button>
-            <NotificationBell />
-            <span className="app-uptime" dir="ltr" title={`Uptime : Xray » ${formatUptime(xraySec)} - OS » ${formatUptime(osSec)}`}>
-              <span className="app-uptime-full">Uptime : Xray » {formatUptime(xraySec)} - OS » {formatUptime(osSec)}</span>
-              <span className="app-uptime-compact">Xray {formatUptime(xraySec)} · OS {formatUptime(osSec)}</span>
+            <span className="core-uptime" dir="ltr" aria-label="Core uptime" title={`Core uptime — Xray: ${formatUptimeLong(xraySec)} · OS: ${formatUptimeLong(osSec)}`}>
+              <span className="core-uptime-badge">
+                <span className="core-uptime-pulse" aria-hidden="true"/>
+                <span className="core-uptime-kicker">CORE</span>
+              </span>
+              <span className="core-uptime-item">
+                <span className="core-uptime-label">Xray</span>
+                <span className="core-uptime-value">
+                  <span className="core-uptime-long">{formatUptimeLong(xraySec)}</span>
+                  <span className="core-uptime-short">{formatUptime(xraySec)}</span>
+                </span>
+              </span>
+              <span className="core-uptime-divider" aria-hidden="true"/>
+              <span className="core-uptime-item">
+                <span className="core-uptime-label">OS</span>
+                <span className="core-uptime-value">
+                  <span className="core-uptime-long">{formatUptimeLong(osSec)}</span>
+                  <span className="core-uptime-short">{formatUptime(osSec)}</span>
+                </span>
+              </span>
             </span>
-            <span className="app-role-chip app-role-top"><span className={`dot ${role === "iran" ? "text-cyan-300" : "text-violet-300"}`} />{roleLabel}</span>
             <LangToggle lang={lang} className="app-lang-top" />
           </div>
         </div>

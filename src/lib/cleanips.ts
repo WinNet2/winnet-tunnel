@@ -29,11 +29,14 @@ export interface CleanIpSummary {
   protocols: Partial<Record<Proto, CleanProtocolResult>>;
 }
 
-/** وضعیت مشترک آی‌پی تمیز یک بریج: یک ورودی دستی برای همه‌ی CDNها و پروتکل‌ها. */
+/** وضعیت آی‌پی تمیز یک بریج: یک ورودی دستی مشترک + آی‌پی فعال مستقل برای هر CDN. */
 export interface BridgeCleanState {
+  /** کادر دستی مشترک؛ خالی یعنی انتخاب خودکار از لیست هر CDN. */
   manualIp: string;
-  activeIp: string;
+  /** سوئیچ خودکار مشترک همه‌ی CDNها. */
   auto: boolean;
+  /** آی‌پی فعال هر CDN فقط از آی‌پی‌های همان CDN انتخاب می‌شود. */
+  cdns: Record<Cdn, { activeIp: string }>;
 }
 
 /** بازه‌های IPv4 کلودفلر (https://www.cloudflare.com/ips-v4). */
@@ -116,35 +119,89 @@ function cleanIpString(v: unknown): string {
   return s && isHostLike(s) ? s : "";
 }
 
-// ───── انتخاب مشترک آی‌پی تمیز روی بریج ─────
+// ───── انتخاب آی‌پی تمیز روی بریج: دستی مشترک + فعال مستقل برای هر CDN ─────
 
 const STATE_KEY = (bridgeId: string) => `cipstate:${bridgeId}`;
 const LEGACY_KEY = (bridgeId: string) => `cip:${bridgeId}`;
 
-export async function getBridgeCleanState(bridgeId: string): Promise<BridgeCleanState> {
-  const raw = await getSetting<unknown>(STATE_KEY(bridgeId), null);
-  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-    const o = raw as Record<string, unknown>;
-    return { manualIp: cleanIpString(o.manualIp), activeIp: cleanIpString(o.activeIp), auto: o.auto === true };
-  }
-  return { manualIp: "", activeIp: "", auto: false };
+function emptyCleanState(): BridgeCleanState {
+  return {
+    manualIp: "",
+    auto: false,
+    cdns: { cloudflare: { activeIp: "" }, arvan: { activeIp: "" } },
+  };
 }
 
-export async function setBridgeCleanState(bridgeId: string, patch: Partial<BridgeCleanState>): Promise<BridgeCleanState> {
+function cleanStateFrom(raw: unknown): BridgeCleanState {
+  const out = emptyCleanState();
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  const o = raw as Record<string, unknown>;
+  out.manualIp = cleanIpString(o.manualIp);
+  out.auto = o.auto === true;
+  const cdns = o.cdns && typeof o.cdns === "object" && !Array.isArray(o.cdns) ? (o.cdns as Record<string, unknown>) : null;
+  if (cdns) {
+    for (const c of CDNS) {
+      const sub = cdns[c] && typeof cdns[c] === "object" ? (cdns[c] as Record<string, unknown>) : {};
+      out.cdns[c].activeIp = cleanIpString(sub.activeIp);
+    }
+  }
+  return out;
+}
+
+export async function getBridgeCleanState(bridgeId: string): Promise<BridgeCleanState> {
+  const raw = await getSetting<unknown>(STATE_KEY(bridgeId), null);
+  const state = cleanStateFrom(raw);
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const o = raw as Record<string, unknown>;
+    const hasCdns = !!o.cdns && typeof o.cdns === "object";
+    if (!hasCdns) {
+      // مهاجرت از نسخه‌ی ۱٫۶ که فقط یک آی‌پی فعال مشترک داشت. فقط به CDN واقعی همان IP نسبت داده می‌شود.
+      const legacyActive = cleanIpString(o.activeIp) || cleanIpString(o.manualIp);
+      if (legacyActive) {
+        try {
+          const rows = await pool.query<{ cdn: Cdn }>("select distinct cdn from wn_clean_ips where ip = $1", [legacyActive]);
+          const owners = [...new Set(rows.rows.map((x) => x.cdn))].filter((c) => CDNS.includes(c));
+          if (owners.length === 1) state.cdns[owners[0]].activeIp = legacyActive;
+        } catch {
+          /* table may not exist yet */
+        }
+      }
+    }
+  }
+  return state;
+}
+
+export async function setBridgeCleanMeta(
+  bridgeId: string,
+  patch: { auto?: boolean; manualIp?: string },
+): Promise<BridgeCleanState> {
   const cur = await getBridgeCleanState(bridgeId);
-  const next: BridgeCleanState = {
-    manualIp: patch.manualIp !== undefined ? cleanIpString(patch.manualIp) : cur.manualIp,
-    activeIp: patch.activeIp !== undefined ? cleanIpString(patch.activeIp) : cur.activeIp,
-    auto: patch.auto !== undefined ? !!patch.auto : cur.auto,
-  };
+  const next: BridgeCleanState = cleanStateFrom(cur);
+  if (patch.manualIp !== undefined) next.manualIp = cleanIpString(patch.manualIp);
+  if (patch.auto !== undefined) next.auto = !!patch.auto;
   await setSetting(STATE_KEY(bridgeId), next);
   return next;
 }
 
-/** آی‌پی تمیز مؤثر برای ساخت کانفیگ Xray: انتخاب‌شده‌ی فعلی، سپس ورودی دستی. */
-export async function getEffectiveCleanIp(bridgeId: string): Promise<string> {
+export async function setCdnCleanState(
+  bridgeId: string,
+  cdn: Cdn,
+  patch: { activeIp?: string },
+): Promise<BridgeCleanState> {
+  const cur = await getBridgeCleanState(bridgeId);
+  const next: BridgeCleanState = cleanStateFrom(cur);
+  if (patch.activeIp !== undefined) next.cdns[cdn].activeIp = cleanIpString(patch.activeIp);
+  await setSetting(STATE_KEY(bridgeId), next);
+  return next;
+}
+
+/** آی‌پی تمیز مؤثر برای ساخت کانفیگ Xray؛ برای هر CDN فقط IP همان CDN. */
+export async function getEffectiveCleanIps(bridgeId: string): Promise<Record<Cdn, string>> {
   const s = await getBridgeCleanState(bridgeId);
-  return s.activeIp || s.manualIp || "";
+  return {
+    cloudflare: s.cdns.cloudflare.activeIp || "",
+    arvan: s.cdns.arvan.activeIp || "",
+  };
 }
 
 /** حذف کامل وضعیت آی‌پی تمیز یک بریج (هنگام حذف بریج/لوکیشن). */

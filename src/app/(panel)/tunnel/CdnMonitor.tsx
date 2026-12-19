@@ -2,6 +2,7 @@
 import { i18nT, i18nTV } from "@/lib/i18n";
 import { runtimeT } from "@/lib/i18n-runtime";
 import { useEffect, useState } from "react";
+import { broadcastCleanIpsChanged } from "@/lib/clean-sync";
 import { probeBridgeCdnAction, probeBridgeProtoAction, saveBridgeCdnAction, saveBridgeCdnSettingsAction, saveBridgeProtoSettingsAction, saveBridgeProvidersAction, setBridgeCdnActiveAction, setBridgeProtoActiveAction, setBridgeProtoAutoAction, setBridgeProtoEnabledAction, type BridgeMonView, type BridgeProviderView, type BridgesData, type CdnSettings, type ProtoSettings } from "@/app/bridge-actions";
 import { Icon, Spinner, Switch, timeAgo, useUI } from "@/components/ui";
 import { PROTO_LABEL, PROTOS, type Cdn, type Proto } from "@/lib/types";
@@ -213,6 +214,8 @@ export default function CdnMonitor({ b, variant = "page", onData, readOnly = fal
             notify({ ok: r.ok, error: r.error, msgs: r.msgs }, okText);
             if (r.data && onData)
                 onData(r.data);
+            if (r.ok && r.data)
+                broadcastCleanIpsChanged();
         }
         catch {
             toast("error", i18nT("\u0627\u0631\u062A\u0628\u0627\u0637 \u0628\u0627 \u0633\u0631\u0648\u0631 \u0628\u0631\u0642\u0631\u0627\u0631 \u0646\u0634\u062F."));
@@ -232,8 +235,9 @@ export default function CdnMonitor({ b, variant = "page", onData, readOnly = fal
         setPrio(n);
     };
     const label = (c: Cdn) => b.cdn.providers.find((x) => x.cdn === c)?.label ?? c;
-    /** آی‌پی تمیز مشترک فعلی بریج (برای همه‌ی CDNها و پروتکل‌ها). */
-    const cleanIp = b.cleanIp || "";
+    /** آی‌پی تمیز CDN فعال همین بریج؛ هر CDN فقط IP خودش را روی سه پروتکل استفاده می‌کند. */
+    const activeCdn = b.cdn.providers.find((x) => x.enabled && !b.cdn.override.includes(x.cdn))?.cdn;
+    const cleanIp = activeCdn ? b.cleanIps[activeCdn] || "" : "";
     const cdnCard = (<div className="glass-flat h-full min-w-0 max-w-full p-4 sm:p-5">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 font-bold"><Icon name="globe" size={17} className="text-cyan-300"/>{" " + i18nT("\u0645\u0627\u0646\u06CC\u062A\u0648\u0631 CDN")}</div>

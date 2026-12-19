@@ -13,6 +13,7 @@ import {
 import { broadcastCleanIpsChanged, onCleanIpsChanged } from "@/lib/clean-sync";
 import { runtimeT } from "@/lib/i18n-runtime";
 import { Empty, Icon, PageHeader, Spinner, useUI } from "@/components/ui";
+import Pager, { SlidePage } from "@/components/Pager";
 import { CDN_LABEL, PROTOS, type Cdn, type Proto } from "@/lib/types";
 import type { CleanIpSummary } from "@/lib/cleanips";
 const COUNT_OPTS = [20, 50, 100, 200];
@@ -30,6 +31,7 @@ export default function CleanIpsView() {
     const [jobId, setJobId] = useState<string | null>(null);
     const [progress, setProgress] = useState<ScanProgressView | null>(null);
     const [verifying, setVerifying] = useState(false);
+    const [page, setPage] = useState(0);
     const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const busy = !!progress?.running;
     const load = useCallback(async (keepBridge = false) => {
@@ -172,6 +174,10 @@ export default function CleanIpsView() {
     }
     const percent = progress ? Math.min(100, Math.round((progress.tested / Math.max(1, progress.count)) * 100)) : 0;
     const locale = currentUiLang() === "en" ? "en-GB" : "fa-IR";
+    const PER_PAGE = 15;
+    const pages = Math.max(1, Math.ceil(items.length / PER_PAGE));
+    const cur = Math.min(page, pages - 1);
+    const pageItems = items.slice(cur * PER_PAGE, cur * PER_PAGE + PER_PAGE);
     return (<div>
       <PageHeader title={i18nT("اسکنر آی‌پی")} subtitle={i18nT("آی‌پی‌های هر CDN فعال با تست واقعی همه‌ی پروتکل‌ها (WebSocket، HTTPUpgrade و XHTTP) از روی همین سرور بریج بررسی می‌شوند؛ فقط آی‌پی‌های سالم و زیر سقف پینگ ثبت می‌شوند و آی‌پی قطع‌شده از لیست حذف می‌شود.")}/>
 
@@ -229,7 +235,9 @@ export default function CleanIpsView() {
             {items.length > 0 && (<button className="btn btn-sm btn-danger" onClick={() => void clearAll()} disabled={busy || verifying}>
                 <Icon name="trash" size={13}/>{" " + i18nT("حذف همه") + " "}</button>)}
           </div>
-          {items.length === 0 ? (<p className="text-sm text-slate-500">{i18nT("هنوز آی‌پی تمیزی اسکن نشده است؛ از بالای همین صفحه اسکن کنید.")}</p>) : (<div className="overflow-x-auto" dir="rtl">
+          {items.length === 0 ? (<p className="text-sm text-slate-500">{i18nT("هنوز آی‌پی تمیزی اسکن نشده است؛ از بالای همین صفحه اسکن کنید.")}</p>) : (<>
+              <SlidePage k={cur}>
+                <div className="overflow-x-auto" dir="rtl">
               <table className="w-full min-w-[640px] text-sm">
                 <thead>
                   <tr className="border-b border-white/10 text-xs text-slate-500">
@@ -241,7 +249,7 @@ export default function CleanIpsView() {
                   </tr>
                 </thead>
                 <tbody>
-                  {items.map((it) => (<tr key={`${it.cdn}:${it.ip}`} className="border-b border-white/[0.04] hover:bg-white/[0.02]">
+                  {pageItems.map((it) => (<tr key={`${it.cdn}:${it.ip}`} className="border-b border-white/[0.04] hover:bg-white/[0.02]">
                       <td className="p-2 text-center whitespace-nowrap font-mono text-xs"><span dir="ltr">{it.ip}</span></td>
                       <td className="p-2 text-center whitespace-nowrap text-xs text-slate-400">{CDN_LABEL[it.cdn]}</td>
                       {PROTOS.map((p) => {
@@ -261,7 +269,13 @@ export default function CleanIpsView() {
                     </tr>))}
                 </tbody>
               </table>
-            </div>)}
+                </div>
+              </SlidePage>
+              {pages > 1 && (<div className="mt-1">
+                  <div className="text-[0.65rem] text-slate-500">{i18nTV("نمایش ⟦0⟧ تا ⟦1⟧ از ⟦2⟧ آی‌پی", cur * PER_PAGE + 1, Math.min(items.length, (cur + 1) * PER_PAGE), items.length)}</div>
+                  <Pager page={cur + 1} pages={pages} onChange={(p) => setPage(p - 1)}/>
+                </div>)}
+            </>)}
         </section>
       </div>
     </div>);

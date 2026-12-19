@@ -7,7 +7,7 @@ import { Icon, timeAgo, useUI } from "./ui";
 
 /** Global notification centre in the app header: works on every panel page. */
 export default function NotificationBell() {
-  const { feed, pending, unread, markRead, approvePending, rejectPending, notifPerm, enableBrowserNotif } = useUI();
+  const { feed, pending, unread, markRead, approvePending, rejectPending } = useUI();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -51,23 +51,6 @@ export default function NotificationBell() {
               <Icon name="x" size={16} />
             </button>
           </header>
-
-          <div className="notif-browser">
-            {notifPerm === "unsupported" ? (
-              <span>{i18nT("این مرورگر از اعلان وب پشتیبانی نمی‌کند.")}</span>
-            ) : notifPerm === "granted" ? (
-              <span className="notif-browser-on"><Icon name="check" size={13} /> {i18nT("اعلان مرورگر فعال است")}</span>
-            ) : notifPerm === "denied" ? (
-              <span>{i18nT("اعلان مرورگر بسته است؛ از تنظیمات مرورگر اجازه دهید.")}</span>
-            ) : (
-              <>
-                <span>{i18nT("اعلان ویندوز و گوشی را فعال کنید")}</span>
-                <button type="button" className="btn btn-primary btn-sm" onClick={() => void enableBrowserNotif()}>
-                  {i18nT("فعال‌سازی اعلان مرورگر")}
-                </button>
-              </>
-            )}
-          </div>
 
           <div className="notif-scroll">
             {pending.length > 0 && (

@@ -34,7 +34,7 @@ type CdnInput = Parameters<typeof normalizeBridgeCdn>[0];
 
 const KEY = (bid: string) => `bridge-report:${bid}`;
 const AUTO_KEY = (bid: string) => `bridge-cdn-auto:${bid}`;
-const PUSH_MS = 15_000;
+const PUSH_MS = 5_000;
 const TIMEOUT_MS = 8_000;
 
 type Obj = Record<string, unknown>;
@@ -203,11 +203,11 @@ async function applyDesired(bid: string, raw: unknown, force = false): Promise<b
   const active = isProto(o.protoActive) ? o.protoActive : null;
 
   const cur = await getBridgeMon(bid);
-  const monChanged = !(
-    cur.protoActive === active &&
+  const overrideChanged = !(
     cur.cdnOverride.length === override.length &&
     cur.cdnOverride.every((c) => override.includes(c))
   );
+  const monChanged = !(cur.protoActive === active) || overrideChanged;
   if (monChanged) await saveBridgeMon(bid, { cdnOverride: override, protoActive: active });
 
   const auto = force || (await cdnAutoUpdateOf(bid));
@@ -215,6 +215,15 @@ async function applyDesired(bid: string, raw: unknown, force = false): Promise<b
 
   // applyConfig خودش تصمیم می‌گیرد زنده اعمال کند یا (در سوئیچ/تغییر CDN) ری‌استارت کند.
   if (cdnChanged || monChanged) await applyConfig();
+  if (overrideChanged || cdnChanged) {
+    // سوئیچ CDN از سمت پورتال: مانیتور آی‌پی تمیز بلافاصله فعال شود، IP همان CDN را جایگزین کند و منتظر نمونه بماند.
+    try {
+      const { handleCdnSelectionChanged } = await import("./cleanmon");
+      await handleCdnSelectionChanged(bid, [...CDNS]);
+    } catch {
+      /* monitor will retry on its own tick */
+    }
+  }
   return monChanged || cdnChanged;
 }
 

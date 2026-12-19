@@ -12,12 +12,13 @@ import {
     type BridgeMonView,
     type BridgesData,
     type CleanIpHealth,
+    type CleanSwitchInfo,
     type CleanSettings,
 } from "@/app/bridge-actions";
 import { Icon, Spinner, Switch, useUI } from "@/components/ui";
 import { broadcastCleanIpsChanged, onCleanIpsChanged } from "@/lib/clean-sync";
-import { CDN_LABEL, type Proto } from "@/lib/types";
-const PROTO_SHORT: Record<Proto, string> = { ws: "WS", httpupgrade: "HU", xhttp: "XH" };
+import { CDN_LABEL, CDNS, PROTOS, type Cdn, type Proto } from "@/lib/types";
+const PROTO_NAME: Record<Proto, string> = { ws: "WebSocket", httpupgrade: "HTTPUpgrade", xhttp: "XHTTP" };
 const NUM_FIELDS: { key: keyof CleanSettings; label: string; min: number; max: number }[] = [
     { key: "betterPct", label: "آستانه‌ی بهتر بودن (٪)", min: 1, max: 90 },
     { key: "minGainMs", label: "حداقل اختلاف پینگ (ms)", min: 0, max: 1000 },
@@ -27,8 +28,9 @@ const NUM_FIELDS: { key: keyof CleanSettings; label: string; min: number; max: n
     { key: "blacklistMin", label: "مدت کنارگذاری IP ناموفق (دقیقه)", min: 0, max: 1440 },
 ];
 /**
- * مانیتور آی‌پی تمیز بریج: یک کادر دستی مشترک برای همه‌ی CDNها و پروتکل‌ها + سوئیچ خودکار.
- * کادر خالی یعنی انتخاب و سوئیچ خودکار از آی‌پی‌های اسکن‌شده.
+ * مانیتور آی‌پی تمیز بریج: یک کادر دستی مشترک + سوئیچ خودکار مشترک،
+ * اما دو مانیتور مستقل برای Cloudflare و Arvan؛ هر مانیتور فقط سه پروتکل همان CDN را می‌سنجد
+ * و آی‌پی فعال همان CDN را از لیست اسکن‌شده‌ی همان CDN انتخاب می‌کند.
  */
 export default function CleanIpPicker({ b, onData }: {
     b: BridgeMonView;
@@ -64,10 +66,13 @@ export default function CleanIpPicker({ b, onData }: {
         // eslint-disable-next-line react-hooks/set-state-in-effect
         void load();
         const off = onCleanIpsChanged(() => void load());
-        const t = setInterval(load, 15000);
+        const t = setInterval(() => { if (!document.hidden) void load(); }, 3000);
+        const vis = () => { if (!document.hidden) void load(); };
+        document.addEventListener("visibilitychange", vis);
         return () => {
             off();
             clearInterval(t);
+            document.removeEventListener("visibilitychange", vis);
         };
     }, [load]);
     function changeInput(v: string) {
@@ -80,7 +85,7 @@ export default function CleanIpPicker({ b, onData }: {
         try {
             const v = value.trim();
             const r = await saveBridgeCleanIpAction(b.id, v || null);
-            notify({ ok: r.ok, error: r.error, msgs: r.msgs }, v ? i18nTV("آی‌پی تمیز ⟦0⟧ اعمال شد", v) : i18nT("آی‌پی تمیز دستی پاک شد؛ از لیست اسکن‌شده انتخاب می‌شود"));
+            notify({ ok: r.ok, error: r.error, msgs: r.msgs }, v ? i18nTV("آی‌پی تمیز ⟦0⟧ اعمال شد", v) : i18nT("آی‌پی تمیز دستی پاک شد؛ از لیست همان CDN انتخاب می‌شود"));
             if (r.ok) {
                 dirtyRef.current = false;
                 setDirty(false);
@@ -153,27 +158,25 @@ export default function CleanIpPicker({ b, onData }: {
             setBusy(null);
         }
     }
-    const state = data?.state ?? { manualIp: "", activeIp: "", auto: false };
-    const active = state.activeIp || state.manualIp;
-    const switched = !!(state.activeIp && state.manualIp && state.activeIp !== state.manualIp);
-    const health: CleanIpHealth | undefined = data?.health[0];
-    const si = data?.switchInfo;
-    const switchTime = si?.at ? new Date(si.at).toLocaleTimeString(currentUiLang() === "en" ? "en-GB" : "fa-IR") : "—";
+    const state = data?.state ?? { manualIp: "", auto: false, cdns: { cloudflare: { activeIp: "" }, arvan: { activeIp: "" } } };
+    const locale = currentUiLang() === "en" ? "en-GB" : "fa-IR";
+    const fmtTime = (at?: number) => (at ? new Date(at).toLocaleTimeString(locale) : "—");
+    const healthOf = (cdn: Cdn): CleanIpHealth | undefined => data?.health.find((h) => h.cdn === cdn);
+    const switchOf = (cdn: Cdn): CleanSwitchInfo | undefined => data?.switchInfo?.[cdn];
+    const latestSwitch = Object.values(data?.switchInfo ?? {}).filter((x): x is CleanSwitchInfo => !!x?.at).sort((a, x) => x.at - a.at)[0];
     return (<div className="glass-flat min-w-0 p-4 sm:p-5">
       <div className="mb-1 flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2 font-bold">
           <Icon name="shield" size={17} className="shrink-0 text-cyan-300"/>{" "}
           <span className="min-w-0 break-words">{i18nT("مانیتور آی‌پی تمیز")}</span>
         </div>
-        {active && (<span className={"badge shrink-0 " + (health?.ok === true ? "badge-ok" : health?.ok === false ? "badge-bad" : "badge-mute")}>
-            <span className="dot"/>{health?.ok === true ? i18nT("سالم") : health?.ok === false ? i18nT("قطع") : i18nT("در حال سنجش")}
-          </span>)}
+        <span className="badge badge-mute text-[0.65rem]">{i18nT("دو مانیتور مستقل برای دو CDN")}</span>
       </div>
-      <p className="mb-4 text-xs leading-6 text-slate-500">{i18nT("یک آی‌پی تمیز برای همه‌ی CDNها و همه‌ی پروتکل‌ها. اگر کادر دستی خالی باشد، خودش از آی‌پی‌های اسکن‌شده انتخاب می‌کند و با سوئیچ خودکار هنگام قطع، جایگزین سالم را اعمال می‌کند.")}</p>
+      <p className="mb-4 text-xs leading-6 text-slate-500">{i18nT("کادر دستی مشترک است؛ هر IP فقط به CDN خودش (بر اساس لیست اسکن‌شده) اعمال می‌شود. اگر کادر خالی باشد، هر CDN بهترین IP سالم لیست خودش را جداگانه انتخاب می‌کند. مانیتور Cloudflare فقط سه پروتکل Cloudflare و مانیتور Arvan فقط سه پروتکل Arvan را می‌سنجد.")}</p>
 
       <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
         <label className="block min-w-0">
-          <span className="mb-1.5 block text-[0.72rem] font-medium text-slate-400">{i18nT("آی‌پی تمیز دستی (برای همه‌ی CDNها و پروتکل‌ها)")}</span>
+          <span className="mb-1.5 block text-[0.72rem] font-medium text-slate-400">{i18nT("آی‌پی تمیز دستی (برای همه‌ی پروتکل‌های همان CDN)")}</span>
           <div className="flex min-w-0 flex-wrap gap-2">
             <input className="field ltr min-w-0 flex-1 basis-[10rem]" dir="ltr" inputMode="text" spellCheck={false}
               placeholder={i18nT("مثلاً 104.16.1.1 (خالی = خودکار از لیست اسکن‌شده)")}
@@ -195,22 +198,105 @@ export default function CleanIpPicker({ b, onData }: {
       </div>
 
       <div className="mt-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2.5 text-xs">
-        <span className="text-slate-500">{i18nT("آی‌پی تمیز فعلی:")}</span>
-        {active ? (<span className="badge badge-ok ltr max-w-full overflow-hidden text-ellipsis" dir="ltr" title={active}>{active}</span>) : (<span className="badge badge-mute">{i18nT("هنوز انتخاب نشده")}</span>)}
-        {switched && (<span className="badge badge-warn ltr max-w-full overflow-hidden text-ellipsis" dir="ltr" title={state.activeIp}>{i18nT("سوئیچ خودکار روی:")}{" "}{state.activeIp}</span>)}
-        {health?.latencyMs != null && (<span className="tabular-nums text-slate-400">{i18nT("میانه‌ی پینگ:")}{" "}<b dir="ltr">{health.latencyMs} ms</b></span>)}
-        {health?.checkedAt ? (<span className="text-slate-500">{i18nT("آخرین تست:")}{" "}{new Date(health.checkedAt).toLocaleTimeString(currentUiLang() === "en" ? "en-GB" : "fa-IR")}</span>) : null}
+        <span className="text-slate-500">{i18nT("آی‌پی تمیز فعال:")}</span>
+        {CDNS.map((c) => {
+            const ip = state.cdns[c]?.activeIp || "";
+            return (<span key={c} className={"badge ltr max-w-full overflow-hidden text-ellipsis " + (ip ? "badge-ok" : "badge-mute")} dir="ltr" title={ip}>
+                <span className="font-sans">{CDN_LABEL[c]}:</span>{" "}{ip || i18nT("هنوز انتخاب نشده")}
+              </span>);
+        })}
+        {latestSwitch?.at && (<span className="text-slate-500">{i18nT("آخرین سوئیچ:")}{" "}{fmtTime(latestSwitch.at)}</span>)}
       </div>
+      {latestSwitch && (<p className="mt-2 break-words text-[0.65rem] leading-5 text-slate-500">
+          {latestSwitch.cdn ? CDN_LABEL[latestSwitch.cdn] + " · " : ""}
+          {latestSwitch.from && latestSwitch.to ? (<><span className="ltr" dir="ltr">{latestSwitch.from} → {latestSwitch.to}{latestSwitch.ms != null ? ` · ${latestSwitch.ms} ms` : ""}</span>{" · "}</>) : null}
+          {latestSwitch.note ? runtimeT(latestSwitch.note) : null}
+        </p>)}
 
-      {health?.note && (<p className="mt-2 break-words text-[0.68rem] leading-6 text-slate-500">{runtimeT(health.note)}</p>)}
-      {health?.routes && health.routes.length > 0 && (<div className="mt-2 flex flex-wrap gap-1.5">
-          {health.routes.map((rt) => (<span key={rt.cdn + rt.proto} className={"badge text-[0.62rem] " + (rt.ok === false ? "badge-bad" : "badge-mute")}>
-              {CDN_LABEL[rt.cdn]} · {PROTO_SHORT[rt.proto]} {rt.ok === false ? i18nT("قطع") : rt.latencyMs != null ? `${rt.latencyMs} ms` : "—"}
-            </span>))}
-        </div>)}
-      <p className="mt-2 break-words text-[0.65rem] leading-5 text-slate-500">
-        {si?.at ? (<>{i18nT("آخرین سوئیچ:")}{" "}{switchTime}{si.from && si.to ? <>{" · "}<span className="ltr" dir="ltr">{si.from} → {si.to}{si.ms != null ? ` · ${si.ms} ms` : ""}</span></> : null}{si.note ? <>{" · "}{runtimeT(si.note)}</> : null}</>) : i18nT("هنوز سوئیچی انجام نشده")}
-      </p>
+      <div className="mt-4 grid min-w-0 gap-3 md:grid-cols-2">
+        {CDNS.map((cdn) => {
+            const prov = b.cdn.providers.find((x) => x.cdn === cdn);
+            const isOff = !!prov && !prov.enabled;
+            const active = state.cdns[cdn]?.activeIp || "";
+            const h = healthOf(cdn);
+            const si = switchOf(cdn);
+            const switched = !!(active && state.manualIp && active !== state.manualIp);
+            const anyProtoOn = PROTOS.some((p) => b.proto.flags[p]);
+            const status = isOff
+                ? i18nT("خاموش")
+                : !anyProtoOn
+                    ? i18nT("بدون پروتکل فعال")
+                    : !active
+                        ? i18nT("بدون آی‌پی")
+                        : h?.ok === true
+                            ? i18nT("سالم")
+                            : h?.ok === false
+                                ? (h.note && (h.note.includes("چالش") || h.note.includes("security")) ? i18nT("چالش امنیتی CDN") : i18nT("قطع"))
+                                : i18nT("در حال سنجش");
+            const tone = isOff ? "badge-mute" : status === i18nT("سالم") ? "badge-ok" : status === i18nT("قطع") ? "badge-bad" : status === i18nT("خاموش") || status === i18nT("بدون آی‌پی") || status === i18nT("بدون پروتکل فعال") ? "badge-mute" : "badge-warn";
+            const routes = h?.routes ?? [];
+            const activeProto = routes.filter((rt) => rt.ok === true).length;
+            return (<section key={cdn} className={"min-w-0 rounded-xl border p-3.5 " + (isOff ? "border-white/[0.06] bg-white/[0.015] opacity-80" : "border-white/[0.08] bg-white/[0.025]")}>
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-2.5">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className="grid h-7 w-7 place-items-center rounded-lg border border-cyan-400/20 bg-cyan-400/10 text-cyan-300"><Icon name="globe" size={14}/></span>
+                    <span className="font-bold">{CDN_LABEL[cdn]}</span>
+                    <span className="text-[0.62rem] text-slate-500">{i18nT("سه پروتکل · فقط همین CDN")}</span>
+                  </div>
+                  <span className={"badge badge-wrap " + tone}><span className="dot"/>{status}</span>
+                </div>
+
+                <div className="mt-2.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+                  <span className="text-slate-500">{i18nT("آی‌پی فعال:")}</span>
+                  {active ? (<span className="badge badge-ok ltr max-w-full overflow-hidden text-ellipsis" dir="ltr" title={active}>{active}</span>) : (<span className="badge badge-mute">{isOff ? i18nT("CDN خاموش") : i18nT("در انتظار انتخاب")}</span>)}
+                  {switched && (<span className="badge badge-warn ltr max-w-full overflow-hidden text-ellipsis" dir="ltr" title={active}>{i18nT("سوئیچ خودکار روی:")}{" "}{active}</span>)}
+                  {h?.latencyMs != null && (<span className="tabular-nums text-slate-400">{i18nT("میانه‌ی پینگ:")}{" "}<b dir="ltr">{h.latencyMs} ms</b></span>)}
+                  {h?.checkedAt && (<span className="text-slate-500">{i18nT("آخرین تست:")}{" "}{fmtTime(h.checkedAt)}</span>)}
+                </div>
+
+                <div className="mt-3 space-y-1.5">
+                  {PROTOS.map((pr) => {
+                      const rt = routes.find((x) => x.proto === pr);
+                      const protoOn = !!b.proto.flags[pr];
+                      const isPending = !!active && !isOff && (!rt || rt.ok === null);
+                      const ok = !isOff && protoOn && !isPending && rt?.ok === true;
+                      const bad = !isOff && protoOn && !isPending && rt?.ok === false;
+                      const label = isOff
+                          ? i18nT("CDN خاموش")
+                          : !protoOn
+                              ? i18nT("پروتکل خاموش")
+                              : isPending
+                                  ? i18nT("در حال سنجش")
+                                  : ok
+                                      ? i18nT("سالم")
+                                      : bad
+                                          ? (rt?.note?.includes("چالش") ? i18nT("چالش امنیتی CDN") : i18nT("قطع"))
+                                          : i18nT("—");
+                      const rowTone = ok ? "text-emerald-300" : bad ? "text-rose-300" : isPending ? "text-amber-300" : "text-slate-500";
+                      return (<div key={pr} className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-lg border border-white/[0.05] bg-black/10 px-2.5 py-1.5 text-xs">
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span className={"dot " + (ok ? "bg-emerald-400" : bad ? "bg-rose-400" : isPending ? "bg-amber-400" : "bg-slate-600")}/>
+                            <span className="font-semibold text-slate-200">{PROTO_NAME[pr]}</span>
+                          </span>
+                          <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[0.66rem] tabular-nums">
+                            <span className={"inline-flex items-center gap-1 " + rowTone}>
+                              {isPending && <Spinner size={11}/>}
+                              {label}
+                            </span>
+                            <span className="text-slate-400" dir="ltr">{rt?.latencyMs != null ? `${rt.latencyMs} ms` : "—"}</span>
+                            <span className="text-slate-500" dir="ltr">{rt?.code ? `HTTP ${rt.code}` : "—"}</span>
+                          </span>
+                        </div>);
+                  })}
+                </div>
+
+                {h?.note && (<p className="mt-2.5 break-words text-[0.66rem] leading-5 text-slate-500">{runtimeT(h.note)}</p>)}
+                <p className="mt-1.5 break-words text-[0.63rem] leading-5 text-slate-500">
+                  {si?.at ? (<>{i18nT("آخرین سوئیچ:")}{" "}{fmtTime(si.at)}{si.from && si.to ? <>{" · "}<span className="ltr" dir="ltr">{si.from} → {si.to}{si.ms != null ? ` · ${si.ms} ms` : ""}</span></> : null}</>) : i18nT("هنوز سوئیچی برای این CDN انجام نشده")}
+                </p>
+              </section>);
+        })}
+      </div>
 
       {data && data.items.length > 0 && (<details className="mt-3 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
           <summary className="cursor-pointer list-none text-xs font-semibold text-slate-300">{i18nT("آی‌پی‌های تمیز اسکن‌شده")} ({data.items.length})</summary>
@@ -219,7 +305,7 @@ export default function CleanIpPicker({ b, onData }: {
                 <span className="ltr min-w-0 break-all font-mono text-slate-300" dir="ltr">{it.ip}</span>
                 <span className="flex flex-wrap items-center gap-1.5 text-[0.62rem] text-slate-500">
                   <span>{CDN_LABEL[it.cdn]}</span>
-                  {(["ws", "httpupgrade", "xhttp"] as Proto[]).map((p) => (<span key={p} className="tabular-nums">{PROTO_SHORT[p]} {it.protocols[p]?.latencyMs != null ? `${it.protocols[p]?.latencyMs}ms` : "—"}</span>))}
+                  {PROTOS.map((p) => (<span key={p} className="tabular-nums">{PROTO_NAME[p]} {it.protocols[p]?.latencyMs != null ? `${it.protocols[p]?.latencyMs}ms` : "—"}</span>))}
                   <button type="button" className="btn btn-ghost btn-sm h-6 px-2 text-[0.62rem]" onClick={() => { changeInput(it.ip); }}>{i18nT("استفاده")}</button>
                 </span>
               </div>))}
@@ -228,7 +314,7 @@ export default function CleanIpPicker({ b, onData }: {
 
       {data && settingsDraft && (<details className="mt-3 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
           <summary className="cursor-pointer list-none text-xs font-semibold text-slate-300">{i18nT("تنظیمات هوشمند سوئیچ خودکار")}</summary>
-          <p className="mt-2 text-[0.66rem] leading-5 text-slate-500">{i18nT("این مقادیر برای سوئیچ خودکار همین بریج اعمال می‌شوند. کاندیدها با گرم‌کردن و میانه‌ی ۳ نمونه سنجیده می‌شوند؛ کاندید ناموفق تا مدت تعیین‌شده از انتخاب کنار گذاشته می‌شود.")}</p>
+          <p className="mt-2 text-[0.66rem] leading-5 text-slate-500">{i18nT("این مقادیر برای سوئیچ خودکار هر دو CDN این بریج اعمال می‌شوند؛ هر CDN جداگانه ارزیابی می‌شود. کاندیدها با گرم‌کردن و میانه‌ی ۳ نمونه سنجیده می‌شوند؛ کاندید ناموفق تا مدت تعیین‌شده از انتخاب کنار گذاشته می‌شود.")}</p>
           <div className="mt-3 grid min-w-0 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
             {NUM_FIELDS.map((f) => (<label key={f.key} className="block min-w-0">
                 <span className="mb-1 block text-[0.68rem] text-slate-400">{i18nT(f.label)}</span>
@@ -239,7 +325,7 @@ export default function CleanIpPicker({ b, onData }: {
               </label>))}
           </div>
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[0.65rem] text-slate-500">{i18nT("عدد بهتر بودن: درصد سریع‌تر بودن از IP فعلی؛ فاصله و لیست سیاه بر حسب دقیقه.")}</span>
+            <span className="text-[0.65rem] text-slate-500">{i18nT("عدد بهتر بودن: درصد سریع‌تر بودن از IP فعلی همان CDN؛ فاصله و لیست سیاه بر حسب دقیقه.")}</span>
             <button className="btn btn-primary btn-sm" disabled={!!busy} onClick={() => void saveSettings()}>
               {busy === "settings" ? <Spinner size={14}/> : <Icon name="check" size={14}/>}{" " + i18nT("ذخیره تنظیمات") + " "}</button>
           </div>

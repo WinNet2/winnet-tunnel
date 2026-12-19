@@ -1,5 +1,5 @@
 import { listBridges } from "./store";
-import { getEffectiveCleanIp } from "./cleanips";
+import { getEffectiveCleanIps } from "./cleanips";
 import type { Config } from "./types";
 import type { BridgeView } from "./xray";
 
@@ -9,8 +9,8 @@ export async function loadBridgeViews(cfg: Config): Promise<BridgeView[]> {
   if (rows.length) {
     const out: BridgeView[] = [];
     for (const b of rows) {
-      const cleanIp = await getEffectiveCleanIp(b.id);
-      out.push({ id: b.id, name: b.name, uuid: b.uuid, cdn: b.cdn, cleanIp });
+      const cleanIps = await getEffectiveCleanIps(b.id);
+      out.push({ id: b.id, name: b.name, uuid: b.uuid, cdn: b.cdn, cleanIps });
     }
     return out;
   }

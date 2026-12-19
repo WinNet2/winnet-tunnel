@@ -11,7 +11,7 @@ interface InboundShape {
 }
 interface Shape {
   inbounds: InboundShape[];
-  outbounds: { tag: string; protocol?: string }[];
+  outbounds: { tag: string; protocol?: string; settings?: { address?: string } }[];
   routing: { rules: Record<string, unknown>[]; balancers?: Record<string, unknown>[] };
 }
 
@@ -91,6 +91,28 @@ describe("buildXrayConfig — bridge (kharej)", () => {
     expect(rule.inboundTag).toContain("bridge-socks");
     expect(out.outbounds.some((x) => x.tag === "exit")).toBe(true);
     expect(out.outbounds.some((x) => x.tag === "exit-active")).toBe(true);
+  });
+
+  it("uses each CDN's own clean IP for all three protocols of that CDN only", () => {
+    const c = defaultConfig();
+    c.role = "kharej";
+    c.cdn.providers.cloudflare.domain = "cf.example.com";
+    c.cdn.providers.arvan.domain = "arvan.example.com";
+    c.cdn.providers.cloudflare.enabled = true;
+    c.cdn.providers.arvan.enabled = true;
+    c.cdn.protocols.ws.enabled = true;
+    c.cdn.protocols.httpupgrade.enabled = true;
+    c.cdn.protocols.xhttp.enabled = true;
+    const both: BridgeView = {
+      ...b,
+      cdn: { providers: c.cdn.providers, protocols: c.cdn.protocols, fingerprint: c.cdn.fingerprint, xhttpMode: c.cdn.xhttpMode },
+      cleanIps: { cloudflare: "104.16.1.10", arvan: "185.143.232.10" },
+    };
+    const out = buildXrayConfig(c, [], [], "/etc/winnet-tunnel", { exits: [], routing: [], activeSocksPort: null }, [both]) as unknown as Shape;
+    for (const proto of ["ws", "httpupgrade", "xhttp"] as const) {
+      expect(out.outbounds.find((x) => x.tag === `out-b1-cloudflare-${proto}`)?.settings?.address).toBe("104.16.1.10");
+      expect(out.outbounds.find((x) => x.tag === `out-b1-arvan-${proto}`)?.settings?.address).toBe("185.143.232.10");
+    }
   });
 
   it("inserts explicit routing rules before the default direct rule", () => {

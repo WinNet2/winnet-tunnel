@@ -30,8 +30,13 @@ export default function BridgesPanel() {
     }, []);
     useEffect(() => {
         void load();
-        const t = setInterval(load, 10000);
-        return () => clearInterval(t);
+        const t = setInterval(() => { if (!document.hidden) void load(); }, 3000);
+        const vis = () => { if (!document.hidden) void load(); };
+        document.addEventListener("visibilitychange", vis);
+        return () => {
+            clearInterval(t);
+            document.removeEventListener("visibilitychange", vis);
+        };
     }, [load]);
     useEffect(() => onCleanIpsChanged(() => void load()), [load]);
     if (!d)

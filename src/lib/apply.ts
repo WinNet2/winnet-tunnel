@@ -154,7 +154,10 @@ export function validate(cfg: Config, nodes: NodeRow[], fwds: ForwardRow[], brid
         const d = b.cdn.providers[c];
         for (const v of [d.domain, d.address, d.host, d.sni]) if (v && !isHostLike(v)) err(`بریج «${b.name}»: مقدار «${v}» معتبر نیست.`);
       }
-      if (b.cleanIp && !isHostLike(b.cleanIp)) err(`بریج «${b.name}»: آی‌پی تمیز «${b.cleanIp}» معتبر نیست.`);
+      for (const c of CDNS) {
+        const ip = (b.cleanIps?.[c] ?? "").trim();
+        if (ip && !isHostLike(ip)) err(`بریج «${b.name}»: آی‌پی تمیز «${ip}» (${CDN_LABEL[c]}) معتبر نیست.`);
+      }
     }
   }
   return out;
