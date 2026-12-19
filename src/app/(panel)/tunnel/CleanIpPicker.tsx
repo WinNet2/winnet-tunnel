@@ -28,7 +28,7 @@ const NUM_FIELDS: { key: keyof CleanSettings; label: string; min: number; max: n
     { key: "blacklistMin", label: "مدت کنارگذاری IP ناموفق (دقیقه)", min: 0, max: 1440 },
 ];
 /**
- * مانیتور آی‌پی تمیز بریج: یک کادر دستی مشترک + سوئیچ خودکار مشترک،
+ * مانیتور آی‌پی تمیز بریج: کادر دستی جدا برای هر CDN + سوئیچ خودکار مشترک،
  * اما دو مانیتور مستقل برای Cloudflare و Arvan؛ هر مانیتور فقط سه پروتکل همان CDN را می‌سنجد
  * و آی‌پی فعال همان CDN را از لیست اسکن‌شده‌ی همان CDN انتخاب می‌کند.
  */
@@ -38,21 +38,22 @@ export default function CleanIpPicker({ b, onData }: {
 }) {
     const { notify, toast } = useUI();
     const [data, setData] = useState<BridgeCleanIpData | null>(null);
-    const [input, setInput] = useState("");
-    const [dirty, setDirty] = useState(false);
+    const [inputs, setInputs] = useState<Record<Cdn, string>>({ cloudflare: "", arvan: "" });
+    const [dirty, setDirty] = useState<Record<Cdn, boolean>>({ cloudflare: false, arvan: false });
     const [settingsDraft, setSettingsDraft] = useState<CleanSettings | null>(null);
     const [busy, setBusy] = useState<string | null>(null);
-    const dirtyRef = useRef(false);
+    const dirtyRef = useRef<Record<Cdn, boolean>>({ cloudflare: false, arvan: false });
     const settingsDirtyRef = useRef(false);
     const load = useCallback(async () => {
         try {
             const r = await getBridgeCleanIpAction(b.id);
             if (r.ok && r.data) {
                 setData(r.data);
-                if (!dirtyRef.current) {
-                    setInput(r.data.state.manualIp);
-                    setDirty(false);
-                }
+                setInputs((prev) => {
+                    const next = { ...prev };
+                    for (const cdn of CDNS) if (!dirtyRef.current[cdn]) next[cdn] = r.data!.state.manualIps[cdn] || "";
+                    return next;
+                });
                 if (!settingsDirtyRef.current) {
                     setSettingsDraft(r.data.settings);
                 }
@@ -75,20 +76,20 @@ export default function CleanIpPicker({ b, onData }: {
             document.removeEventListener("visibilitychange", vis);
         };
     }, [load]);
-    function changeInput(v: string) {
-        dirtyRef.current = true;
-        setDirty(true);
-        setInput(v);
+    function changeInput(cdn: Cdn, v: string) {
+        dirtyRef.current[cdn] = true;
+        setDirty((prev) => ({ ...prev, [cdn]: true }));
+        setInputs((prev) => ({ ...prev, [cdn]: v }));
     }
-    async function saveManual(value = input) {
-        setBusy("save");
+    async function saveManual(cdn: Cdn, value = inputs[cdn]) {
+        setBusy(`save:${cdn}`);
         try {
             const v = value.trim();
-            const r = await saveBridgeCleanIpAction(b.id, v || null);
-            notify({ ok: r.ok, error: r.error, msgs: r.msgs }, v ? i18nTV("آی‌پی تمیز ⟦0⟧ اعمال شد", v) : i18nT("آی‌پی تمیز دستی پاک شد؛ از لیست همان CDN انتخاب می‌شود"));
+            const r = await saveBridgeCleanIpAction(b.id, cdn, v || null);
+            notify({ ok: r.ok, error: r.error, msgs: r.msgs }, v ? i18nTV("آی‌پی تمیز ⟦0⟧ اعمال شد", `${v} · ${CDN_LABEL[cdn]}`) : i18nTV("آی‌پی تمیز دستی ⟦0⟧ پاک شد؛ از لیست اسکن‌شده انتخاب می‌شود", CDN_LABEL[cdn]));
             if (r.ok) {
-                dirtyRef.current = false;
-                setDirty(false);
+                dirtyRef.current[cdn] = false;
+                setDirty((prev) => ({ ...prev, [cdn]: false }));
                 if (r.data)
                     onData?.(r.data);
                 broadcastCleanIpsChanged();
@@ -158,7 +159,7 @@ export default function CleanIpPicker({ b, onData }: {
             setBusy(null);
         }
     }
-    const state = data?.state ?? { manualIp: "", auto: false, cdns: { cloudflare: { activeIp: "" }, arvan: { activeIp: "" } } };
+    const state = data?.state ?? { manualIps: { cloudflare: "", arvan: "" }, auto: false, cdns: { cloudflare: { activeIp: "" }, arvan: { activeIp: "" } } };
     const locale = currentUiLang() === "en" ? "en-GB" : "fa-IR";
     const fmtTime = (at?: number) => (at ? new Date(at).toLocaleTimeString(locale) : "—");
     const healthOf = (cdn: Cdn): CleanIpHealth | undefined => data?.health.find((h) => h.cdn === cdn);
@@ -172,26 +173,30 @@ export default function CleanIpPicker({ b, onData }: {
         </div>
         <span className="badge badge-mute text-[0.65rem]">{i18nT("دو مانیتور مستقل برای دو CDN")}</span>
       </div>
-      <p className="mb-4 text-xs leading-6 text-slate-500">{i18nT("کادر دستی مشترک است؛ هر IP فقط به CDN خودش (بر اساس لیست اسکن‌شده) اعمال می‌شود. اگر کادر خالی باشد، هر CDN بهترین IP سالم لیست خودش را جداگانه انتخاب می‌کند. مانیتور Cloudflare فقط سه پروتکل Cloudflare و مانیتور Arvan فقط سه پروتکل Arvan را می‌سنجد.")}</p>
+      <p className="mb-4 text-xs leading-6 text-slate-500">{i18nT("برای هر CDN یک کادر دستی جداگانه است؛ هر IP فقط روی همان CDN و همه‌ی پروتکل‌های آن اعمال می‌شود. اگر کادر خالی باشد، همان CDN بهترین IP سالم لیست خودش را جداگانه انتخاب می‌کند. مانیتور Cloudflare فقط سه پروتکل Cloudflare و مانیتور Arvan فقط سه پروتکل Arvan را می‌سنجد.")}</p>
 
-      <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-        <label className="block min-w-0">
-          <span className="mb-1.5 block text-[0.72rem] font-medium text-slate-400">{i18nT("آی‌پی تمیز دستی (برای همه‌ی پروتکل‌های همان CDN)")}</span>
-          <div className="flex min-w-0 flex-wrap gap-2">
-            <input className="field ltr min-w-0 flex-1 basis-[10rem]" dir="ltr" inputMode="text" spellCheck={false}
-              placeholder={i18nT("مثلاً 104.16.1.1 (خالی = خودکار از لیست اسکن‌شده)")}
-              value={input} disabled={!!busy}
-              onChange={(e) => changeInput(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") void saveManual(); }}/>
-            <button className="btn btn-primary btn-sm h-10" disabled={!!busy || (!dirty && !input && !state.manualIp)} onClick={() => void saveManual()}>
-              {busy === "save" ? <Spinner size={14}/> : <Icon name="check" size={14}/>}{" " + i18nT("ذخیره و اعمال") + " "}
-            </button>
-            {(input || state.manualIp) && (<button className="btn btn-sm h-10" disabled={!!busy} onClick={() => { changeInput(""); void saveManual(""); }} title={i18nT("خالی کردن کادر و استفاده از لیست اسکن‌شده")}>
-                {i18nT("خالی کردن")}
-              </button>)}
-          </div>
-        </label>
-        <div className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 sm:justify-start">
+      <div className="grid min-w-0 gap-3 lg:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] xl:items-end">
+        {CDNS.map((cdn) => {
+            const manual = state.manualIps[cdn] || "";
+            const val = inputs[cdn] || "";
+            return (<label key={cdn} className="block min-w-0">
+                <span className="mb-1.5 block text-[0.72rem] font-medium text-slate-400">{i18nTV("آی‌پی تمیز دستی ⟦0⟧ (برای همه‌ی پروتکل‌های همین CDN)", CDN_LABEL[cdn])}</span>
+                <div className="flex min-w-0 flex-wrap gap-2">
+                  <input className="field ltr min-w-0 flex-1 basis-[10rem]" dir="ltr" inputMode="text" spellCheck={false}
+                    placeholder={i18nT("مثلاً 104.16.1.1 (خالی = خودکار از لیست اسکن‌شده)")}
+                    value={val} disabled={!!busy}
+                    onChange={(e) => changeInput(cdn, e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") void saveManual(cdn); }}/>
+                  <button className="btn btn-primary btn-sm h-10" disabled={!!busy || (!dirty[cdn] && !val && !manual)} onClick={() => void saveManual(cdn)}>
+                    {busy === `save:${cdn}` ? <Spinner size={14}/> : <Icon name="check" size={14}/>}{" " + i18nT("ذخیره و اعمال") + " "}
+                  </button>
+                  {(val || manual) && (<button className="btn btn-sm h-10" disabled={!!busy} onClick={() => { changeInput(cdn, ""); void saveManual(cdn, ""); }} title={i18nT("خالی کردن کادر و استفاده از لیست اسکن‌شده")}>
+                      {i18nT("خالی کردن")}
+                    </button>)}
+                </div>
+              </label>);
+        })}
+        <div className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 xl:justify-start">
           <span className="text-xs text-slate-400">{i18nT("سوئیچ خودکار")}</span>
           <Switch checked={state.auto} label={i18nT("سوئیچ خودکار آی‌پی تمیز")} disabled={!!busy} onChange={(v) => void toggleAuto(v)}/>
         </div>
@@ -218,9 +223,12 @@ export default function CleanIpPicker({ b, onData }: {
             const prov = b.cdn.providers.find((x) => x.cdn === cdn);
             const isOff = !!prov && !prov.enabled;
             const active = state.cdns[cdn]?.activeIp || "";
+            const manual = state.manualIps[cdn] || "";
             const h = healthOf(cdn);
             const si = switchOf(cdn);
-            const switched = !!(active && state.manualIp && active !== state.manualIp);
+            const switched = !!(active && manual && active !== manual);
+            const cdnState = b.cdn.states.find((x) => x.cdn === cdn);
+            const inUse = !!prov && prov.enabled && prov.ready && !b.cdn.override.includes(cdn) && !cdnState?.down && b.quota?.level !== 2;
             const anyProtoOn = PROTOS.some((p) => b.proto.flags[p]);
             const status = isOff
                 ? i18nT("خاموش")
@@ -243,7 +251,10 @@ export default function CleanIpPicker({ b, onData }: {
                     <span className="font-bold">{CDN_LABEL[cdn]}</span>
                     <span className="text-[0.62rem] text-slate-500">{i18nT("سه پروتکل · فقط همین CDN")}</span>
                   </div>
-                  <span className={"badge badge-wrap " + tone}><span className="dot"/>{status}</span>
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    {inUse && !isOff && h?.ok === true && (<span className="badge badge-ok">{i18nT("فعال")}</span>)}
+                    <span className={"badge badge-wrap " + tone}><span className="dot"/>{status}</span>
+                  </span>
                 </div>
 
                 <div className="mt-2.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
@@ -306,7 +317,7 @@ export default function CleanIpPicker({ b, onData }: {
                 <span className="flex flex-wrap items-center gap-1.5 text-[0.62rem] text-slate-500">
                   <span>{CDN_LABEL[it.cdn]}</span>
                   {PROTOS.map((p) => (<span key={p} className="tabular-nums">{PROTO_NAME[p]} {it.protocols[p]?.latencyMs != null ? `${it.protocols[p]?.latencyMs}ms` : "—"}</span>))}
-                  <button type="button" className="btn btn-ghost btn-sm h-6 px-2 text-[0.62rem]" onClick={() => { changeInput(it.ip); }}>{i18nT("استفاده")}</button>
+                  <button type="button" className="btn btn-ghost btn-sm h-6 px-2 text-[0.62rem]" onClick={() => { changeInput(it.cdn, it.ip); }}>{i18nT("استفاده")}</button>
                 </span>
               </div>))}
           </div>

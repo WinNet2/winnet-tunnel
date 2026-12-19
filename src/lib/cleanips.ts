@@ -29,10 +29,10 @@ export interface CleanIpSummary {
   protocols: Partial<Record<Proto, CleanProtocolResult>>;
 }
 
-/** وضعیت آی‌پی تمیز یک بریج: یک ورودی دستی مشترک + آی‌پی فعال مستقل برای هر CDN. */
+/** وضعیت آی‌پی تمیز یک بریج: ورودی دستی و آی‌پی فعال مستقل برای هر CDN. */
 export interface BridgeCleanState {
-  /** کادر دستی مشترک؛ خالی یعنی انتخاب خودکار از لیست هر CDN. */
-  manualIp: string;
+  /** کادر دستی جدا برای هر CDN؛ خالی یعنی انتخاب خودکار از لیست همان CDN. */
+  manualIps: Record<Cdn, string>;
   /** سوئیچ خودکار مشترک همه‌ی CDNها. */
   auto: boolean;
   /** آی‌پی فعال هر CDN فقط از آی‌پی‌های همان CDN انتخاب می‌شود. */
@@ -126,7 +126,7 @@ const LEGACY_KEY = (bridgeId: string) => `cip:${bridgeId}`;
 
 function emptyCleanState(): BridgeCleanState {
   return {
-    manualIp: "",
+    manualIps: { cloudflare: "", arvan: "" },
     auto: false,
     cdns: { cloudflare: { activeIp: "" }, arvan: { activeIp: "" } },
   };
@@ -136,8 +136,11 @@ function cleanStateFrom(raw: unknown): BridgeCleanState {
   const out = emptyCleanState();
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
   const o = raw as Record<string, unknown>;
-  out.manualIp = cleanIpString(o.manualIp);
   out.auto = o.auto === true;
+  const manual = o.manualIps && typeof o.manualIps === "object" && !Array.isArray(o.manualIps)
+    ? (o.manualIps as Record<string, unknown>)
+    : null;
+  if (manual) for (const c of CDNS) out.manualIps[c] = cleanIpString(manual[c]);
   const cdns = o.cdns && typeof o.cdns === "object" && !Array.isArray(o.cdns) ? (o.cdns as Record<string, unknown>) : null;
   if (cdns) {
     for (const c of CDNS) {
@@ -154,6 +157,8 @@ export async function getBridgeCleanState(bridgeId: string): Promise<BridgeClean
   if (raw && typeof raw === "object" && !Array.isArray(raw)) {
     const o = raw as Record<string, unknown>;
     const hasCdns = !!o.cdns && typeof o.cdns === "object";
+    const hasManualIps = !!o.manualIps && typeof o.manualIps === "object" && !Array.isArray(o.manualIps);
+    const legacyManual = cleanIpString(o.manualIp);
     if (!hasCdns) {
       // مهاجرت از نسخه‌ی ۱٫۶ که فقط یک آی‌پی فعال مشترک داشت. فقط به CDN واقعی همان IP نسبت داده می‌شود.
       const legacyActive = cleanIpString(o.activeIp) || cleanIpString(o.manualIp);
@@ -161,10 +166,25 @@ export async function getBridgeCleanState(bridgeId: string): Promise<BridgeClean
         try {
           const rows = await pool.query<{ cdn: Cdn }>("select distinct cdn from wn_clean_ips where ip = $1", [legacyActive]);
           const owners = [...new Set(rows.rows.map((x) => x.cdn))].filter((c) => CDNS.includes(c));
-          if (owners.length === 1) state.cdns[owners[0]].activeIp = legacyActive;
+          if (owners.length === 1) {
+            state.cdns[owners[0]].activeIp = legacyActive;
+            if (legacyManual === legacyActive) state.manualIps[owners[0]] = legacyManual;
+          }
         } catch {
           /* table may not exist yet */
         }
+      }
+    }
+    // مهاجرت از ورودی دستی مشترک نسخه‌ی ۱٫۶٫۱: فقط به CDN واقعیِ همان IP نسبت داده می‌شود.
+    if (legacyManual && !hasManualIps) {
+      try {
+        const rows = await pool.query<{ cdn: Cdn }>("select distinct cdn from wn_clean_ips where ip = $1", [legacyManual]);
+        const owners = [...new Set(rows.rows.map((x) => x.cdn))].filter((c) => CDNS.includes(c));
+        const activeOwners = CDNS.filter((c) => state.cdns[c].activeIp === legacyManual);
+        const owner = owners.length === 1 ? owners[0] : activeOwners.length === 1 ? activeOwners[0] : "";
+        if (owner) state.manualIps[owner] = legacyManual;
+      } catch {
+        /* table may not exist yet */
       }
     }
   }
@@ -173,11 +193,15 @@ export async function getBridgeCleanState(bridgeId: string): Promise<BridgeClean
 
 export async function setBridgeCleanMeta(
   bridgeId: string,
-  patch: { auto?: boolean; manualIp?: string },
+  patch: { auto?: boolean; manualIps?: Partial<Record<Cdn, string>> },
 ): Promise<BridgeCleanState> {
   const cur = await getBridgeCleanState(bridgeId);
   const next: BridgeCleanState = cleanStateFrom(cur);
-  if (patch.manualIp !== undefined) next.manualIp = cleanIpString(patch.manualIp);
+  if (patch.manualIps) {
+    for (const cdn of CDNS) {
+      if (patch.manualIps[cdn] !== undefined) next.manualIps[cdn] = cleanIpString(patch.manualIps[cdn]);
+    }
+  }
   if (patch.auto !== undefined) next.auto = !!patch.auto;
   await setSetting(STATE_KEY(bridgeId), next);
   return next;

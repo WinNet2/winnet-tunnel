@@ -758,6 +758,9 @@ export const EN_UI: Record<string, string> = {
   "آی‌پی‌های تمیز ذخیره‌شده": "Saved clean IPs",
   "هنوز آی‌پی تمیزی اسکن نشده است؛ از بالای همین صفحه اسکن کنید.": "No clean IP has been scanned yet; start a scan above.",
   "همه‌ی آی‌پی‌های تمیز ذخیره‌شده برای همه‌ی CDNها و پروتکل‌ها حذف می‌شوند.": "All saved clean IPs for every CDN and protocol will be deleted.",
+  "برای هر CDN یک کادر دستی جداگانه است؛ هر IP فقط روی همان CDN و همه‌ی پروتکل‌های آن اعمال می‌شود. اگر کادر خالی باشد، همان CDN بهترین IP سالم لیست خودش را جداگانه انتخاب می‌کند. مانیتور Cloudflare فقط سه پروتکل Cloudflare و مانیتور Arvan فقط سه پروتکل Arvan را می‌سنجد.": "Each CDN has its own manual field; an IP applies only to that CDN and all of its protocols. If the field is empty, that CDN independently picks the best healthy IP from its own list. The Cloudflare monitor tests only Cloudflare's three protocols, and the Arvan monitor tests only Arvan's three protocols.",
+  "مصرف ترافیک": "Traffic usage",
+  "سقف ترافیک پر شده است": "Traffic limit reached",
 };
 
 // English copy for template-string UI messages; ⟦n⟧ marks a JS interpolation slot.
@@ -832,5 +835,7 @@ export const EN_TPL: Record<string, string> = {
   "⟦0⟧ روز پیش": "⟦0⟧ days ago",
   "⟦0⟧ آی‌پی ناموفق موقتاً در لیست سیاه است": "⟦0⟧ failed IPs are temporarily blacklisted",
   "قفل انتخاب دستی ⟦0⟧": "Manual selection lock for ⟦0⟧",
-  "تغییر زبان": "Language switch"
+  "تغییر زبان": "Language switch",
+  "آی‌پی تمیز دستی ⟦0⟧ (برای همه‌ی پروتکل‌های همین CDN)": "Manual clean IP ⟦0⟧ (for all protocols of this CDN)",
+  "آی‌پی تمیز دستی ⟦0⟧ پاک شد؛ از لیست اسکن‌شده انتخاب می‌شود": "Manual clean IP for ⟦0⟧ cleared; selecting from its scanned list"
 };

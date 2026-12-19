@@ -7,6 +7,7 @@ import { dashboardAction, probeAction } from "@/app/actions";
 import { AreaChart, type Series } from "@/components/Chart";
 import Pager, { SlidePage } from "@/components/Pager";
 import { CopyButton, Empty, Icon, PageHeader, Spinner, fmtBytes, timeAgo } from "@/components/ui";
+import QuotaBar from "@/components/QuotaBar";
 import type { Dashboard, DashNode, LiveView } from "@/lib/dashboard";
 import CdnMonitor from "./tunnel/CdnMonitor";
 import ExitMonitor from "./exits/ExitMonitor";
@@ -311,6 +312,7 @@ export default function DashboardView({ initial, hasDomain, fouOn }: {
                           </div>
                           <StatusBadge n={n} live={d.live}/>
                         </div>
+                        <QuotaBar className="mt-3" usedBytes={(n.traffic.up || 0) + (n.traffic.down || 0)} limitGb={n.node.trafficLimitGb || 0}/>
                         <div className="mt-4 flex items-center justify-between text-[0.7rem] text-slate-500">
                           <span>{i18nT("\u062A\u0623\u062E\u06CC\u0631")}</span>
                           <span>{n.state?.latencyMs ? <L>{n.state.latencyMs} ms</L> : "—"}</span>

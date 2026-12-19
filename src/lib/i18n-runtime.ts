@@ -321,6 +321,8 @@ const RULES: Rule[] = [
   // ───── quota ─────
   [/^لوکیشن «(.+)» به 80[٪%] سقف ترافیک رسید \((.+)\)\.$/, (m) => "Location «" + m[1] + "» reached 80% of its traffic limit (" + m[2] + ")."],
   [/^سقف ترافیک لوکیشن «(.+)» پر شد \((.+)\)\. برای ادامه، سقف را افزایش دهید یا شمارنده را صفر کنید\.$/, (m) => "The traffic limit for location «" + m[1] + "» has been reached (" + m[2] + "). To continue, increase the limit or reset the counter."],
+  [/^سقف ترافیک این لوکیشن پر شده است؛ برای فعال‌سازی دوباره، سقف را افزایش دهید یا شمارنده را صفر کنید\.$/, () => "This location's traffic limit has been reached; to enable it again, increase the limit or reset the counter."],
+  [/^محدودیت ترافیک لوکیشن «(.+)» برداشته شد و لوکیشن دوباره فعال شد\.$/, (m) => "The traffic limit for location «" + m[1] + "» was lifted and the location was re-enabled."],
 
   // ───── log cleanup scheduler ─────
   [/^پاک‌سازی لاگ: ([0-9]+) رویداد، ([0-9]+) پروب و ([0-9]+) فایل موقت قدیمی‌تر از ([0-9]+) روز حذف شد$/, (m) => "Log cleanup: " + m[1] + " events, " + m[2] + " probes and " + m[3] + " temporary files older than " + m[4] + " days were deleted"],
@@ -362,6 +364,11 @@ const RULES: Rule[] = [
   [/^آی‌پی تمیز (.+) بریج «(.+)» دستی اعمال شد$/, (m) => "Clean IP " + m[1] + " for bridge «" + m[2] + "» was applied manually"],
   [/^آی‌پی تمیز دستی بریج «(.+)» پاک شد؛ (.+) از لیست اسکن‌شده انتخاب شد$/, (m) => "Manual clean IP for bridge «" + m[1] + "» was cleared; " + m[2] + " was selected from the scanned list"],
   [/^آی‌پی تمیز دستی بریج «(.+)» پاک شد$/, (m) => "Manual clean IP for bridge «" + m[1] + "» was cleared"],
+  [/^این آی‌پی در لیست آی‌پی‌های تمیز (.+) نیست؛ ابتدا از صفحه‌ی اسکنر همان CDN آن را اسکن کنید\.$/, (m) => "This IP is not in the clean-IP list for " + m[1] + "; scan it first from that CDN's scanner page."],
+  [/^آی‌پی تمیز (.+) \((Cloudflare|ArvanCloud)\) بریج «(.+)» دستی اعمال شد$/, (m) => "Clean IP " + m[1] + " (" + m[2] + ") for bridge «" + m[3] + "» was applied manually"],
+  [/^آی‌پی تمیز دستی (Cloudflare|ArvanCloud) بریج «(.+)» پاک شد؛ (.+) از لیست اسکن‌شده انتخاب شد$/, (m) => "Manual clean IP for " + m[1] + " on bridge «" + m[2] + "» was cleared; " + m[3] + " was selected from its scanned list"],
+  [/^آی‌پی تمیز دستی (Cloudflare|ArvanCloud) بریج «(.+)» پاک شد$/, (m) => "Manual clean IP for " + m[1] + " on bridge «" + m[2] + "» was cleared"],
+  [/^آی‌پی تمیز (Cloudflare|ArvanCloud) بریج «(.+)» از لیست همان CDN انتخاب شد$/, (m) => "Clean IP for " + m[1] + " on bridge «" + m[2] + "» was selected from that CDN's list"],
   [/^سوئیچ خودکار آی‌پی تمیز بریج «(.+)» (روشن|خاموش) شد$/, (m) => "Clean-IP auto-switch for bridge «" + m[1] + "» was " + (m[2] === "روشن" ? "enabled" : "disabled")],
   [/^انتخاب خودکار از لیست اسکن‌شده$/, () => "Automatic selection from the scanned list"],
   [/^ارزیابی: (.+) با میانه‌ی 3 نمونه ([0-9]+) ms انتخاب شد\.$/, (m) => "Evaluation: " + m[1] + " was selected with a median of 3 samples of " + m[2] + " ms."],

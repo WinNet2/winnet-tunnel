@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { quotaLevel, formatQuotaBytes } from "@/lib/quota";
+import { crossedQuotaLevels, makeQuotaView, normalizeQuotaView, quotaPercent } from "@/lib/quota-view";
 import { parseVersion, isNewerVersion } from "@/lib/updater";
 
 const GB = 1024 ** 3;
@@ -22,6 +23,20 @@ describe("traffic quota", () => {
   it("formats bytes", () => {
     expect(formatQuotaBytes(0)).toBe("0 B");
     expect(formatQuotaBytes(GB)).toBe("1.00 GB");
+  });
+
+  it("computes display percentages and crossed thresholds", () => {
+    expect(quotaPercent(0.5 * GB, 1)).toBeCloseTo(50);
+    expect(quotaPercent(2 * GB, 1)).toBe(100);
+    expect(quotaPercent(GB, 0)).toBeNull();
+    expect(crossedQuotaLevels(0, 1)).toEqual([1]);
+    expect(crossedQuotaLevels(0, 2)).toEqual([1, 2]);
+    expect(crossedQuotaLevels(1, 2)).toEqual([2]);
+    expect(crossedQuotaLevels(2, 0)).toEqual([]);
+    expect(makeQuotaView("DE", 0.8 * GB, 1)).toMatchObject({ name: "DE", limitGb: 1, level: 1 });
+    expect(normalizeQuotaView({ name: "DE", usedBytes: GB, limitGb: 1, level: 0 })).toMatchObject({ level: 2, pct: 100 });
+    expect(normalizeQuotaView(null)).toBeNull();
+    expect(normalizeQuotaView({ name: "bad" })).toBeNull();
   });
 });
 

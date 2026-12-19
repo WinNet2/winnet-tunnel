@@ -115,6 +115,14 @@ describe("buildXrayConfig — bridge (kharej)", () => {
     }
   });
 
+  it("removes reverse outbounds for a bridge whose traffic quota is exhausted", () => {
+    const blocked: BridgeView = { ...b, quotaBlocked: true };
+    const out = buildXrayConfig(cfg, [], [], "/etc/winnet-tunnel", { exits: [], routing: [], activeSocksPort: null }, [blocked]) as unknown as Shape;
+    expect(out.outbounds.some((x) => x.tag.startsWith("out-b1-"))).toBe(false);
+    expect(out.routing.rules.some((r) => JSON.stringify(r).includes(bridgeTag("b1", "cloudflare", "ws")))).toBe(false);
+    expect(out.outbounds.some((x) => x.tag === "exit")).toBe(true);
+  });
+
   it("inserts explicit routing rules before the default direct rule", () => {
     const out = buildXrayConfig(
       cfg,

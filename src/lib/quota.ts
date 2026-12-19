@@ -1,71 +1,181 @@
-import { addEvent, getSetting, listNodes, setSetting, trafficTotals } from "./store";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { nodes as nodesTable } from "@/db/schema";
+import { addEvent, deleteSetting, getSetting, listNodes, setSetting, trafficTotals } from "./store";
+import {
+  crossedQuotaLevels,
+  formatQuotaBytes,
+  makeQuotaView,
+  normalizeQuotaView,
+  quotaLevel,
+  type QuotaLevel,
+  type QuotaView,
+} from "./quota-view";
 
-const GB = 1024 ** 3;
+export { formatQuotaBytes, quotaLevel, quotaPercent } from "./quota-view";
+export type { QuotaLevel, QuotaView } from "./quota-view";
 
-export type QuotaLevel = 0 | 1 | 2;
+const QUOTA_STATE_KEY = "quotaState";
+const AUTO_DISABLED_KEY = "quotaAutoDisabled";
+const APPLY_PENDING_KEY = "quotaApplyPending";
+const bridgeQuotaKey = (id: string) => `bquota:${id}`;
 
-/** 0 = below 80%, 1 = warning, 2 = limit reached. limitGb <= 0 means unlimited. */
-export function quotaLevel(used: number, limitGb: number): QuotaLevel {
-  if (!limitGb || limitGb <= 0) return 0;
-  const limit = limitGb * GB;
-  if (used >= limit) return 2;
-  if (used >= limit * 0.8) return 1;
-  return 0;
+/** خواندن نرخ مصرف همه‌ی لوکیشن‌ها/برخی از آن‌ها برای نمایش و ارسال به بریج. */
+export async function getNodeQuotaViews(ids?: string[]): Promise<Record<string, QuotaView>> {
+  const [nodes, tr] = await Promise.all([listNodes(), trafficTotals()]);
+  const wanted = ids ? new Set(ids) : null;
+  const out: Record<string, QuotaView> = {};
+  for (const n of nodes) {
+    if (wanted && !wanted.has(n.id)) continue;
+    const t = tr[n.id] ?? { up: 0, down: 0 };
+    const used = (Number(t.up) || 0) + (Number(t.down) || 0);
+    out[n.id] = makeQuotaView(n.name, used, Number(n.trafficLimitGb) || 0);
+  }
+  return out;
 }
 
-export function formatQuotaBytes(n: number): string {
-  if (!Number.isFinite(n) || n <= 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  const i = Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
-  return `${(n / 1024 ** i).toFixed(i ? 2 : 0)} ${units[i]}`;
+export async function getNodeQuotaView(id: string): Promise<QuotaView | null> {
+  return (await getNodeQuotaViews([id]))[id] ?? null;
+}
+
+/** حداقل/حداکثر سطح هشدار ترافیک یک لوکیشن (برای جلوگیری از شکستن مقدار قدیمی). */
+function storedLevel(v: unknown): QuotaLevel {
+  const n = Math.floor(Number(v) || 0);
+  return n >= 2 ? 2 : n >= 1 ? 1 : 0;
 }
 
 export async function resetQuotaState(id: string): Promise<void> {
-  const st = await getSetting<Record<string, number>>("quotaState", {});
+  const st = await getSetting<Record<string, number>>(QUOTA_STATE_KEY, {});
   if (id in st) {
     const next = { ...st };
     delete next[id];
-    await setSetting("quotaState", next);
+    await setSetting(QUOTA_STATE_KEY, next);
   }
 }
 
-/** Compare total traffic (up+down) with each location's cap and raise a one-shot alert. */
+/** ثبت اعلان‌های عبور از مرزهای ۸۰٪ و ۱۰۰٪ برای یک لوکیشن (هم روی پورتال و هم روی بریج). */
+export async function emitQuotaNotice(name: string, usedBytes: number, limitGb: number, from: number, to: number): Promise<void> {
+  const crossed = crossedQuotaLevels(from, to);
+  if (!crossed.length) return;
+  const human = `${formatQuotaBytes(usedBytes)} / ${limitGb} GB`;
+  for (const lvl of crossed) {
+    if (lvl === 1) {
+      await addEvent("warn", "quota", `لوکیشن «${name}» به ۸۰٪ سقف ترافیک رسید (${human}).`);
+    } else {
+      await addEvent("warn", "quota", `سقف ترافیک لوکیشن «${name}» پر شد (${human}). برای ادامه، سقف را افزایش دهید یا شمارنده را صفر کنید.`);
+    }
+  }
+}
+
+/** وضعیت ترافیک ذخیره‌شده‌ی یک بریج (از پاسخ desired پورتال). */
+export async function getBridgeQuota(bridgeId: string): Promise<QuotaView | null> {
+  return normalizeQuotaView(await getSetting<unknown>(bridgeQuotaKey(bridgeId), null));
+}
+
+export async function setBridgeQuota(bridgeId: string, quota: QuotaView | null): Promise<void> {
+  if (!quota) {
+    await deleteSetting(bridgeQuotaKey(bridgeId));
+    return;
+  }
+  await setSetting(bridgeQuotaKey(bridgeId), quota);
+}
+
+export async function clearBridgeQuota(bridgeId: string): Promise<void> {
+  await deleteSetting(bridgeQuotaKey(bridgeId));
+}
+
+const QG = globalThis as typeof globalThis & { __winnetQuotaRun?: Promise<void> };
+
+/**
+ * بررسی سقف ترافیک لوکیشن‌ها: هشدار ۸۰٪ و ۱۰۰٪، خاموش‌کردن خودکار لوکیشن پر شده و
+ * وصل‌کردن دوباره پس از ریست/افزایش سقف. تغییر واقعی لوکیشن‌ها در پورتال (ایران) اجرا می‌شود.
+ */
 export async function checkQuotas(): Promise<void> {
-  const [nodes, tr, stored] = await Promise.all([listNodes(), trafficTotals(), getSetting<Record<string, number>>("quotaState", {})]);
-  const st: Record<string, number> = { ...(stored && typeof stored === "object" ? stored : {}) };
-  let changed = false;
-  const ids = new Set(nodes.map((n) => n.id));
-  for (const k of Object.keys(st)) {
-    if (!ids.has(k)) {
-      delete st[k];
-      changed = true;
+  const prev = QG.__winnetQuotaRun ?? Promise.resolve();
+  const next = prev.catch(() => undefined).then(() => checkQuotasInner());
+  QG.__winnetQuotaRun = next;
+  await next;
+}
+
+async function checkQuotasInner(): Promise<void> {
+  try {
+    const [nodes, tr, stored, autoStored, pendingStored] = await Promise.all([
+      listNodes(),
+      trafficTotals(),
+      getSetting<Record<string, number>>(QUOTA_STATE_KEY, {}),
+      getSetting<Record<string, boolean>>(AUTO_DISABLED_KEY, {}),
+      getSetting<boolean>(APPLY_PENDING_KEY, false),
+    ]);
+    const st: Record<string, number> = { ...(stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {}) };
+    const autoDisabled: Record<string, boolean> = {};
+    if (autoStored && typeof autoStored === "object" && !Array.isArray(autoStored)) {
+      for (const [id, v] of Object.entries(autoStored)) if (v === true) autoDisabled[id] = true;
     }
-  }
-  for (const n of nodes) {
-    const limitGb = Number(n.trafficLimitGb) || 0;
-    if (limitGb <= 0) {
-      if (st[n.id]) {
+    const ids = new Set(nodes.map((n) => n.id));
+    let stateChanged = false;
+    let autoChanged = false;
+    let nodeChanged = false;
+    for (const id of Object.keys(st)) {
+      if (!ids.has(id)) {
+        delete st[id];
+        stateChanged = true;
+      }
+    }
+    for (const id of Object.keys(autoDisabled)) {
+      if (!ids.has(id)) {
+        delete autoDisabled[id];
+        autoChanged = true;
+      }
+    }
+    for (const n of nodes) {
+      const limitGb = Number(n.trafficLimitGb) || 0;
+      const t = tr[n.id] ?? { up: 0, down: 0 };
+      const used = (Number(t.up) || 0) + (Number(t.down) || 0);
+      const lvl: QuotaLevel = limitGb > 0 ? quotaLevel(used, limitGb) : 0;
+      const prev: QuotaLevel = limitGb > 0 ? storedLevel(st[n.id]) : 0;
+      if (lvl > prev) await emitQuotaNotice(n.name, used, limitGb, prev, lvl);
+      if (limitGb > 0) {
+        if (storedLevel(st[n.id]) !== lvl || !(n.id in st)) {
+          st[n.id] = lvl;
+          stateChanged = true;
+        }
+      } else if (n.id in st) {
         delete st[n.id];
-        changed = true;
+        stateChanged = true;
       }
-      continue;
-    }
-    const t = tr[n.id] ?? { up: 0, down: 0 };
-    const used = (Number(t.up) || 0) + (Number(t.down) || 0);
-    const lvl = quotaLevel(used, limitGb);
-    const prev = Number(st[n.id] ?? 0);
-    if (lvl > prev) {
-      const human = `${formatQuotaBytes(used)} / ${limitGb} GB`;
-      if (lvl === 1) {
-        await addEvent("warn", "quota", `لوکیشن «${n.name}» به ۸۰٪ سقف ترافیک رسید (${human}).`);
-      } else {
-        await addEvent("warn", "quota", `سقف ترافیک لوکیشن «${n.name}» پر شد (${human}). برای ادامه، سقف را افزایش دهید یا شمارنده را صفر کنید.`);
+      if (lvl === 2) {
+        if (n.enabled) {
+          // سقف پر شده: اتصال این لوکیشن باید قطع و خود لوکیشن خاموش شود.
+          await db.update(nodesTable).set({ enabled: false }).where(eq(nodesTable.id, n.id));
+          n.enabled = false;
+          autoDisabled[n.id] = true;
+          autoChanged = true;
+          nodeChanged = true;
+        }
+      } else if (autoDisabled[n.id]) {
+        delete autoDisabled[n.id];
+        autoChanged = true;
+        if (!n.enabled) {
+          await db.update(nodesTable).set({ enabled: true }).where(eq(nodesTable.id, n.id));
+          n.enabled = true;
+          nodeChanged = true;
+          await addEvent("ok", "quota", `محدودیت ترافیک لوکیشن «${n.name}» برداشته شد و لوکیشن دوباره فعال شد.`);
+        }
       }
     }
-    if (lvl !== prev) {
-      st[n.id] = lvl;
-      changed = true;
+    if (stateChanged) await setSetting(QUOTA_STATE_KEY, st);
+    if (autoChanged) await setSetting(AUTO_DISABLED_KEY, autoDisabled);
+    let pending = pendingStored === true;
+    if (nodeChanged && !pending) {
+      pending = true;
+      await setSetting(APPLY_PENDING_KEY, true);
     }
+    if (pending) {
+      const { applyConfig } = await import("./apply");
+      const r = await applyConfig().catch(() => ({ ok: false, msgs: [] }));
+      if (r.ok) await setSetting(APPLY_PENDING_KEY, false);
+    }
+  } catch {
+    /* بررسی بعدی */
   }
-  if (changed) await setSetting("quotaState", st);
 }

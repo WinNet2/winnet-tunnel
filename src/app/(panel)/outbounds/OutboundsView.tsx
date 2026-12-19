@@ -116,7 +116,7 @@ export default function OutboundsView() {
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="text-sm font-bold">{i18nT("\u062A\u0633\u062A \u067E\u06CC\u0646\u06AF \u062E\u0631\u0648\u062C\u06CC\u200C\u0647\u0627")}</div>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="seg-tabs w-full text-xs">
+            <div className="seg-tabs text-xs">
               {PING_OPTIONS.map((o) => (<button key={o.mode} type="button" onClick={() => setMode(o.mode)} className="seg-tab flex-1 text-center" data-on={mode === o.mode}>
                   {o.label}
                 </button>))}

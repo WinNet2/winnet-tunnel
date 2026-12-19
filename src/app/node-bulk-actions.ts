@@ -33,8 +33,19 @@ export async function setNodesEnabledAction(ids: string[], enabled: boolean): Pr
   await assertAdmin();
   const all = await existingNodes(ids);
   if (all.length === 0) return { ok: false, error: "لوکیشنی برای تغییر پیدا نشد." };
-  const targets = all.filter((n) => n.enabled !== enabled);
+  let targets = all.filter((n) => n.enabled !== enabled);
   if (targets.length === 0) return { ok: true };
+  if (enabled) {
+    const { getNodeQuotaViews } = await import("@/lib/quota");
+    const quotas = await getNodeQuotaViews(targets.map((n) => n.id));
+    const blocked = targets.filter((n) => quotas[n.id]?.level === 2);
+    if (blocked.length > 0) {
+      return {
+        ok: false,
+        error: "سقف ترافیک این لوکیشن پر شده است؛ برای فعال‌سازی دوباره، سقف را افزایش دهید یا شمارنده را صفر کنید.",
+      };
+    }
+  }
   await db
     .update(nodesT)
     .set({ enabled })

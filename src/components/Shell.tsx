@@ -240,18 +240,6 @@ export default function Shell({ role, username, serverName, lang, uptime: initia
             <span className="app-desktop-page">{title}</span>
           </div>
           <div className="app-topbar-actions">
-            <NotificationBell />
-            <span className="app-role-chip app-role-top"><span className={`dot ${role === "iran" ? "text-cyan-300" : "text-violet-300"}`} />{roleLabel}</span>
-            <button type="button" className="app-head-btn" disabled={!!headBusy} onClick={() => void headerServiceAction("reapply")}
-              aria-label={i18nT("اعمال مجدد")} title={i18nT("اعمال مجدد")}>
-              {headBusy === "reapply" ? <Spinner size={13}/> : <Icon name="bolt" size={15}/>}
-              <span className="app-head-btn-label">{i18nT("اعمال مجدد")}</span>
-            </button>
-            <button type="button" className="app-head-btn" disabled={!!headBusy} onClick={() => void headerServiceAction("restart")}
-              aria-label={i18nT("اعمال و ری‌استارت")} title={i18nT("اعمال و ری‌استارت")}>
-              {headBusy === "restart" ? <Spinner size={13}/> : <Icon name="refresh" size={15}/>}
-              <span className="app-head-btn-label">{i18nT("اعمال و ری‌استارت")}</span>
-            </button>
             <span className="core-uptime" dir="ltr" aria-label="Core uptime" title={`Core uptime — Xray: ${formatUptimeLong(xraySec)} · OS: ${formatUptimeLong(osSec)}`}>
               <span className="core-uptime-badge">
                 <span className="core-uptime-pulse" aria-hidden="true"/>
@@ -273,6 +261,18 @@ export default function Shell({ role, username, serverName, lang, uptime: initia
                 </span>
               </span>
             </span>
+            <button type="button" className="app-head-btn" disabled={!!headBusy} onClick={() => void headerServiceAction("reapply")}
+              aria-label={i18nT("اعمال مجدد")} title={i18nT("اعمال مجدد")}>
+              {headBusy === "reapply" ? <Spinner size={13}/> : <Icon name="bolt" size={15}/>}
+              <span className="app-head-btn-label">{i18nT("اعمال مجدد")}</span>
+            </button>
+            <button type="button" className="app-head-btn" disabled={!!headBusy} onClick={() => void headerServiceAction("restart")}
+              aria-label={i18nT("اعمال و ری‌استارت")} title={i18nT("اعمال و ری‌استارت")}>
+              {headBusy === "restart" ? <Spinner size={13}/> : <Icon name="refresh" size={15}/>}
+              <span className="app-head-btn-label">{i18nT("اعمال و ری‌استارت")}</span>
+            </button>
+            <NotificationBell />
+            <span className="app-role-chip app-role-top"><span className={`dot ${role === "iran" ? "text-cyan-300" : "text-violet-300"}`} />{roleLabel}</span>
             <LangToggle lang={lang} className="app-lang-top" />
           </div>
         </div>

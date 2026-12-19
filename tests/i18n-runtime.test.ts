@@ -87,6 +87,15 @@ describe("runtime i18n", () => {
     expect(runtimeT("یک اسکن در حال اجراست؛ کمی بعد دوباره تلاش کنید.")).toBe("A scan is already running; try again shortly.");
   });
 
+  it("translates per-CDN clean-IP messages and quota enforcement notices", () => {
+    setServerLang("en");
+    expect(runtimeT("آی‌پی تمیز 1.2.3.4 (Cloudflare) بریج «DE» دستی اعمال شد")).toBe("Clean IP 1.2.3.4 (Cloudflare) for bridge «DE» was applied manually");
+    expect(runtimeT("آی‌پی تمیز دستی Cloudflare بریج «DE» پاک شد؛ 5.6.7.8 از لیست اسکن‌شده انتخاب شد")).toBe("Manual clean IP for Cloudflare on bridge «DE» was cleared; 5.6.7.8 was selected from its scanned list");
+    expect(runtimeT("این آی‌پی در لیست آی‌پی‌های تمیز ArvanCloud نیست؛ ابتدا از صفحه‌ی اسکنر همان CDN آن را اسکن کنید.")).toContain("not in the clean-IP list for ArvanCloud");
+    expect(runtimeT("محدودیت ترافیک لوکیشن «DE» برداشته شد و لوکیشن دوباره فعال شد.")).toBe("The traffic limit for location «DE» was lifted and the location was re-enabled.");
+    expect(runtimeT("سقف ترافیک این لوکیشن پر شده است؛ برای فعال‌سازی دوباره، سقف را افزایش دهید یا شمارنده را صفر کنید.")).toContain("traffic limit has been reached");
+  });
+
   it("formats the concise Telegram protocol auto-switch notice without latency details", () => {
     const msg = protoAutoSwitchText("هلند", "xhttp", "ws");
     expect(msg).toBe("بریج «هلند»: بر اساس آخرین تست، پروتکل XHTTP از WebSocket بهتر بوده و سوئیچ به این پروتکل انجام شد.");

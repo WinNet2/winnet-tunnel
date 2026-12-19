@@ -174,7 +174,7 @@ export default function CleanIpsView() {
     }
     const percent = progress ? Math.min(100, Math.round((progress.tested / Math.max(1, progress.count)) * 100)) : 0;
     const locale = currentUiLang() === "en" ? "en-GB" : "fa-IR";
-    const PER_PAGE = 15;
+    const PER_PAGE = 10;
     const pages = Math.max(1, Math.ceil(items.length / PER_PAGE));
     const cur = Math.min(page, pages - 1);
     const pageItems = items.slice(cur * PER_PAGE, cur * PER_PAGE + PER_PAGE);

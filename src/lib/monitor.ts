@@ -23,7 +23,7 @@ export interface LiveView {
 interface LiveEntry extends LiveView {}
 
 const MAX_POINTS = 120;
-const FLUSH_MS = 60_000;
+const FLUSH_MS = 3_000;
 const FAST_MS = 4000;
 const PROBE_MS = 20000;
 const USE_WINDOW_MS = 45_000;
@@ -219,7 +219,13 @@ async function fastTick() {
   S.fastRunning = true;
   try {
     const cfg = await getConfig();
-    if (await serviceActive()) await collectLive(cfg.role);
+    if (await serviceActive()) {
+      await collectLive(cfg.role);
+      if (cfg.role === "iran") {
+        const { checkQuotas } = await import("./quota");
+        await checkQuotas().catch(() => undefined);
+      }
+    }
     else S.seen.clear();
   } catch {
     /* next tick */

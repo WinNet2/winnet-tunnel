@@ -57,6 +57,7 @@ import { cdnTickFor, saveCdnMonFor, saveCdnSettings, type CdnSettings } from "@/
 import { protoTickFor, setProtoAutoFor, setProtoActiveFor, saveProtoSettings, type ProtoSettings } from "@/lib/protomon";
 import { dropSuggestions } from "@/lib/tgbot";
 import { buildBridgeViews, type BridgeMonView, type BridgeProviderView } from "@/lib/bridgeview";
+import { clearBridgeQuota } from "@/lib/quota";
 import {
   cdnAutoUpdateOf,
   dropReportTarget,
@@ -175,6 +176,7 @@ export async function removeBridgeAction(id: string): Promise<Res<BridgesData>> 
   await deleteBridgeRow(id);
   await deleteBridgeMon(id);
   await dropReportTarget(id);
+  await clearBridgeQuota(id);
   await dropSuggestions("cdn", id);
   await dropSuggestions("proto", id);
   await addEvent("warn", "bridge", `بریج «${b.name}» حذف شد`);
@@ -407,27 +409,22 @@ export async function getBridgeCleanIpAction(id: string): Promise<Res<BridgeClea
 }
 
 /**
- * روی بریج: ذخیره‌ی آی‌پی تمیز دستی مشترک. هر IP فقط به CDN واقعی خودش (بر اساس لیست اسکن‌شده)
- * اعمال می‌شود و CDN دیگر آی‌پی فعال خودش را نگه می‌دارد.
- * خالی فرستادن کادر یعنی پاک‌کردن ورودی دستی و انتخاب خودکار بهترین IP هر CDN از لیست همان CDN.
+ * روی بریج: ذخیره‌ی آی‌پی تمیز دستی برای همان CDN مشخص.
+ * هر CDN کادر دستی مستقل دارد؛ CDN دیگر نه ورودی دستی و نه آی‌پی فعالش تغییر نمی‌کند.
+ * خالی فرستادن کادر یعنی پاک‌کردن ورودی دستی همان CDN و انتخاب خودکار بهترین IP از لیست همان CDN.
  */
-export async function saveBridgeCleanIpAction(id: string, ip: string | null): Promise<Res<BridgesData>> {
+export async function saveBridgeCleanIpAction(id: string, cdn: Cdn, ip: string | null): Promise<Res<BridgesData>> {
   await assertAdmin();
   const cfg = await getConfig();
   if (cfg.role !== "kharej") return fail("این کار فقط روی سرور خارج (بریج) انجام می‌شود.");
+  if (!CDNS.includes(cdn)) return fail("CDN نامعتبر است.");
   const b = await getBridge(id);
   if (!b) return fail("بریج پیدا نشد.");
   const v = ip ? str(ip) : "";
   if (v && !isHostLike(v)) return fail("آی‌پی تمیز معتبر نیست.");
   const before = await getBridgeCleanState(id);
   const summaries = await listCleanIpSummaries();
-  const mon = await getBridgeMon(id);
   const maxPing = await getCleanMaxPing();
-  const enabledCdns = CDNS.filter((c) => {
-    const d = b.cdn.providers[c];
-    return !!d?.enabled && !!(d.domain || d.address || d.host || d.sni);
-  });
-  const activeCdns = enabledCdns.filter((c) => !mon.cdnOverride.includes(c));
   const requiredFor = (cdn: Cdn): Proto[] =>
     PROTOS.filter((p) => b.cdn.protocols[p].enabled && b.cdn.protocols[p].port && b.cdn.protocols[p].path);
   const scoreOf = (x: CleanIpSummary, cdn: Cdn): number | null => {
@@ -441,79 +438,66 @@ export async function saveBridgeCleanIpAction(id: string, ip: string | null): Pr
     }
     return worst;
   };
-  const bestFor = (cdn: Cdn, exclude?: string): { ip: string; ms: number } | null => {
+  const bestFor = (target: Cdn, exclude?: string): { ip: string; ms: number } | null => {
     let best: { ip: string; ms: number } | null = null;
     for (const x of summaries) {
-      if (x.cdn !== cdn || x.ip === exclude) continue;
-      const ms = scoreOf(x, cdn);
+      if (x.cdn !== target || x.ip === exclude) continue;
+      const ms = scoreOf(x, target);
       if (ms === null) continue;
       if (!best || ms < best.ms) best = { ip: x.ip, ms };
     }
     return best;
   };
 
-  const touched: Cdn[] = [];
   let logText = "";
   let note = "";
-  let nextIp = v;
 
   if (v) {
-    const owners = [...new Set(summaries.filter((x) => x.ip === v).map((x) => x.cdn))].filter((c) => CDNS.includes(c));
-    const targets = owners.length ? owners : activeCdns.length === 1 ? activeCdns : enabledCdns.length === 1 ? enabledCdns : [];
-    if (!targets.length) {
-      return fail("این آی‌پی در لیست آی‌پی‌های تمیز هیچ CDNی نیست؛ ابتدا از صفحه‌ی اسکنر آی‌پی همان CDN آن را اسکن کنید.");
+    if (!summaries.some((x) => x.ip === v && x.cdn === cdn)) {
+      return fail(`این آی‌پی در لیست آی‌پی‌های تمیز ${CDN_LABEL[cdn]} نیست؛ ابتدا از صفحه‌ی اسکنر همان CDN آن را اسکن کنید.`);
     }
-    await setBridgeCleanMeta(id, { manualIp: v });
-    for (const cdn of targets) {
-      const from = before.cdns[cdn].activeIp;
-      await setCdnCleanState(id, cdn, { activeIp: v });
-      clearCleanPending(id, [cdn]);
-      const picked = summaries.find((x) => x.ip === v && x.cdn === cdn);
-      await saveCleanSwitchInfo(id, {
-        at: Date.now(), cdn, from, to: v, ms: picked ? scoreOf(picked, cdn) : null,
-        source: "manual", reason: "manual", note: "انتخاب دستی آی‌پی تمیز",
-      }).catch(() => undefined);
-      touched.push(cdn);
-    }
-    logText = `آی‌پی تمیز ${v} بریج «${b.name}» دستی اعمال شد`;
-    note = `آی‌پی تمیز ${v} اعمال شد؛ در حال سنجش نمونه‌های همان CDN.`;
+    const from = before.cdns[cdn].activeIp;
+    await setBridgeCleanMeta(id, { manualIps: { [cdn]: v } });
+    await setCdnCleanState(id, cdn, { activeIp: v });
+    clearCleanPending(id, [cdn]);
+    const picked = summaries.find((x) => x.ip === v && x.cdn === cdn);
+    await saveCleanSwitchInfo(id, {
+      at: Date.now(), cdn, from, to: v, ms: picked ? scoreOf(picked, cdn) : null,
+      source: "manual", reason: "manual", note: "انتخاب دستی آی‌پی تمیز",
+    }).catch(() => undefined);
+    logText = `آی‌پی تمیز ${v} (${CDN_LABEL[cdn]}) بریج «${b.name}» دستی اعمال شد`;
+    note = `آی‌پی تمیز ${v} برای ${CDN_LABEL[cdn]} اعمال شد؛ در حال سنجش نمونه‌های همان CDN.`;
   } else {
-    const removedManual = before.manualIp;
-    await setBridgeCleanMeta(id, { manualIp: "" });
-    for (const cdn of enabledCdns) {
-      const cur = before.cdns[cdn].activeIp;
-      // CDN دیگری که IP مستقل و غیرمرتبط با کادر دستی دارد دست‌نخورده می‌ماند.
-      if (cur && cur !== removedManual) continue;
-      const pick = bestFor(cdn);
-      const to = pick?.ip ?? "";
-      await setCdnCleanState(id, cdn, { activeIp: to });
-      clearCleanPending(id, [cdn]);
-      await saveCleanSwitchInfo(id, {
-        at: Date.now(), cdn, from: cur, to, ms: pick?.ms ?? null,
-        source: "manual", reason: "manual",
-        note: to ? "انتخاب خودکار از لیست اسکن‌شده‌ی همین CDN" : "برداشتن آی‌پی تمیز",
-      }).catch(() => undefined);
-      touched.push(cdn);
-      if (cdn === (activeCdns[0] ?? enabledCdns[0])) nextIp = to;
-    }
+    const removedManual = before.manualIps[cdn];
+    const cur = before.cdns[cdn].activeIp;
+    const pick = bestFor(cdn);
+    const to = pick?.ip ?? "";
+    await setBridgeCleanMeta(id, { manualIps: { [cdn]: "" } });
+    await setCdnCleanState(id, cdn, { activeIp: to });
+    clearCleanPending(id, [cdn]);
+    await saveCleanSwitchInfo(id, {
+      at: Date.now(), cdn, from: cur, to, ms: pick?.ms ?? null,
+      source: "manual", reason: "manual",
+      note: to ? "انتخاب خودکار از لیست اسکن‌شده‌ی همین CDN" : "برداشتن آی‌پی تمیز",
+    }).catch(() => undefined);
     logText = removedManual
-      ? `آی‌پی تمیز دستی بریج «${b.name}» پاک شد؛ IP هر CDN از لیست همان CDN انتخاب شد`
-      : `آی‌پی تمیز بریج «${b.name}» از لیست هر CDN انتخاب شد`;
-    note = nextIp
-      ? `آی‌پی تمیز دستی پاک شد؛ ${nextIp} از لیست همان CDN انتخاب شد و در حال سنجش است.`
-      : "آی‌پی تمیز دستی پاک شد؛ به آدرس/دامنه‌ی پیش‌فرض برگشت.";
+      ? `آی‌پی تمیز دستی ${CDN_LABEL[cdn]} بریج «${b.name}» پاک شد${to ? `؛ ${to} از لیست اسکن‌شده انتخاب شد` : ""}`
+      : `آی‌پی تمیز ${CDN_LABEL[cdn]} بریج «${b.name}» از لیست همان CDN انتخاب شد`;
+    note = to
+      ? `آی‌پی تمیز دستی ${CDN_LABEL[cdn]} پاک شد؛ ${to} از لیست همان CDN انتخاب شد و در حال سنجش است.`
+      : `آی‌پی تمیز دستی ${CDN_LABEL[cdn]} پاک شد؛ به آدرس/دامنه‌ی پیش‌فرض برگشت.`;
   }
 
   await addEvent("info", "cleanip", logText);
   const r = await applyConfig();
   if (!r.ok) {
     // برگشت به وضعیت قبلی تا کانفیگ خراب روی بریج نماند.
-    await setBridgeCleanMeta(id, { manualIp: before.manualIp }).catch(() => undefined);
-    for (const c of CDNS) await setCdnCleanState(id, c, { activeIp: before.cdns[c].activeIp }).catch(() => undefined);
+    await setBridgeCleanMeta(id, { manualIps: { [cdn]: before.manualIps[cdn] } }).catch(() => undefined);
+    await setCdnCleanState(id, cdn, { activeIp: before.cdns[cdn].activeIp }).catch(() => undefined);
     await applyConfig().catch(() => undefined);
     return { ok: false, error: "اعمال ناموفق", msgs: r.msgs, data: await build() };
   }
-  if (touched.length) await handleCdnSelectionChanged(id, touched).catch(() => undefined);
+  await handleCdnSelectionChanged(id, [cdn]).catch(() => undefined);
   void pushReports();
   return { ok: true, msgs: r.msgs, note, data: await build() };
 }

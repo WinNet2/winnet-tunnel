@@ -3,6 +3,7 @@ import { i18nT, i18nTV } from "@/lib/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { addBridgeAction, getBridgesAction, pullBridgeConfigAction, removeBridgeAction, setBridgeCdnAutoUpdateAction, type BridgesData, } from "@/app/bridge-actions";
 import { Icon, Spinner, Switch, useUI } from "@/components/ui";
+import QuotaBar from "@/components/QuotaBar";
 import Pager, { SlidePage } from "@/components/Pager";
 import CdnMonitor from "./CdnMonitor";
 import CleanIpPicker from "./CleanIpPicker";
@@ -145,6 +146,7 @@ export default function BridgesPanel() {
                       </div>)}
                     <CdnMonitor b={b} variant="page" onData={setD} readOnly={onBridge}/>
                     {onBridge && <CleanIpPicker b={b} onData={setD}/>}
+                    {b.quota && (<QuotaBar usedBytes={b.quota.usedBytes} limitGb={b.quota.limitGb}/>)}
                     {onBridge && (<div className="flex justify-end">
                         <button className="btn btn-danger btn-sm" disabled={!!busy} onClick={() => remove(b.id, b.name)}>
                           {busy === "rm" + b.id ? <Spinner size={14}/> : <Icon name="trash" size={14}/>}{" " + i18nT("\u062D\u0630\u0641 \u0627\u06CC\u0646 \u0628\u0631\u06CC\u062C") + " "}</button>

@@ -44,6 +44,8 @@ export interface BridgeView {
   };
   /** آی‌پی تمیز فعال هر CDN (برای هر سه پروتکل همان CDN)؛ خالی = address/domain. */
   cleanIps?: Partial<Record<Cdn, string>>;
+  /** سقف ترافیک لوکیشن پر شده است؛ مسیرهای ریورس این بریج باید از کانفیگ حذف و اتصال قطع شود. */
+  quotaBlocked?: boolean;
 }
 
 /** تعریف بالانسر برای بخش routing.balancers در Xray. */
@@ -266,6 +268,7 @@ function reverseOutbound(b: BridgeView, cdn: Cdn, proto: Proto, revTag: string, 
 export function bridgeReverseTags(bridgeList: BridgeView[]): string[] {
   const out: string[] = [];
   for (const b of bridgeList) {
+    if (b.quotaBlocked) continue;
     for (const cdn of bridgeProviders(b.cdn)) for (const proto of bridgeProtos(b.cdn)) out.push(bridgeTag(b.id, cdn, proto));
   }
   return out;
@@ -306,6 +309,7 @@ function buildBridge(_cfg: Config, extra: BridgeExtrasX, bridgeList: BridgeView[
   const outbounds: J[] = [blackhole];
   const bridgeTags: string[] = [];
   for (const b of bridgeList) {
+    if (b.quotaBlocked) continue;
     for (const cdn of bridgeProviders(b.cdn)) {
       for (const proto of bridgeProtos(b.cdn)) {
         const tag = bridgeTag(b.id, cdn, proto);
@@ -405,6 +409,7 @@ function buildBridge(_cfg: Config, extra: BridgeExtrasX, bridgeList: BridgeView[
 export function bridgeInboundGroups(bridgeList: BridgeView[]): { key: string; label: string; tags: string[] }[] {
   return bridgeList.map((b) => {
     const tags: string[] = [];
+    if (b.quotaBlocked) return { key: b.id, label: `بریج · ${b.name}`, tags };
     for (const cdn of bridgeProviders(b.cdn)) for (const proto of bridgeProtos(b.cdn)) tags.push(bridgeTag(b.id, cdn, proto));
     return { key: b.id, label: `بریج · ${b.name}`, tags };
   });

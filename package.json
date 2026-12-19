@@ -35,5 +35,5 @@
     "typescript": "5.9.3",
     "vitest": "^5.1.2"
   },
-  "version": "1.6.1"
+  "version": "1.6.2"
 }

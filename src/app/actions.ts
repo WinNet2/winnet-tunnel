@@ -283,6 +283,13 @@ export async function updateNodeAction(
   const all = await listNodes();
   const cur = all.find((n) => n.id === id);
   if (!cur) return fail("لوکیشن پیدا نشد.");
+  if (patch.enabled === true && !cur.enabled) {
+    const { getNodeQuotaView } = await import("@/lib/quota");
+    const q = await getNodeQuotaView(id);
+    if (q?.level === 2) {
+      return fail("سقف ترافیک این لوکیشن پر شده است؛ برای فعال‌سازی دوباره، سقف را افزایش دهید یا شمارنده را صفر کنید.");
+    }
+  }
   const set: Partial<NodeRow> = {};
   if (patch.name !== undefined) {
     const nm = str(patch.name, 40);
@@ -312,6 +319,10 @@ export async function updateNodeAction(
     if (c.role === "iran") await syncPortalBridges(c);
   }
   const r = await applyConfig();
+  if (patch.trafficLimitGb !== undefined) {
+    const { checkQuotas } = await import("@/lib/quota");
+    await checkQuotas();
+  }
   revalidatePath("/", "layout");
   return done(r);
 }
@@ -373,6 +384,8 @@ export async function resetNodeTrafficAction(id: string): Promise<Res> {
   await pool.query("delete from wn_traffic where node_id = $1", [id]);
   const { resetQuotaState } = await import("@/lib/quota");
   await resetQuotaState(id);
+  const { checkQuotas } = await import("@/lib/quota");
+  await checkQuotas();
   await addEvent("info", "node", `شمارنده ترافیک لوکیشن «${node.name}» صفر شد`);
   revalidatePath("/", "layout");
   return { ok: true };

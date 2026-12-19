@@ -6,6 +6,8 @@ import { applyConfig } from "./apply";
 import { cdnViewOf } from "./netmon";
 import { protoViewOf } from "./protomon";
 import { CDNS, PROTOS, type Cdn, type Proto } from "./types";
+import { clearBridgeQuota, emitQuotaNotice, getBridgeQuota, getNodeQuotaView, setBridgeQuota } from "./quota";
+import { crossedQuotaLevelsBetween, normalizeQuotaView, type QuotaView } from "./quota-view";
 
 export interface ReportTarget {
   url: string;
@@ -27,6 +29,8 @@ export interface Desired {
   protoActive: Proto | null;
   /** تنظیمات CDN و پروتکل ذخیره‌شده‌ی این بریج روی پورتال */
   cdn: BridgeCdn | null;
+  /** مصرف و سقف ترافیک لوکیشن متناظر این تانل روی پورتال */
+  quota: QuotaView | null;
   remote: Remote;
 }
 
@@ -77,13 +81,14 @@ export function reportsFor(nodeIds: string[]): BridgeMonView[] {
 
 /** سمت پورتال: تنظیم مطلوب، تنظیمات CDN/پروتکل ذخیره‌شده و وضعیت سنجیده‌شده‌ی بریجِ این نود (شناسه‌ی بریج روی پورتال = شناسه‌ی نود). */
 export async function desiredFor(nodeId: string): Promise<Desired> {
-  const [m, row] = await Promise.all([getBridgeMon(nodeId), getBridge(nodeId)]);
+  const [m, row, quota] = await Promise.all([getBridgeMon(nodeId), getBridge(nodeId), getNodeQuotaView(nodeId)]);
   const c = cdnViewOf(nodeId);
   const p = protoViewOf(nodeId);
   return {
     cdnOverride: m.cdnOverride,
     protoActive: m.protoActive,
     cdn: row?.cdn ?? null,
+    quota,
     remote: { cdn: c.states, cdnNote: c.note, proto: p.states, protoNote: p.note },
   };
 }
@@ -96,8 +101,12 @@ export async function saveReportTarget(bid: string, t: ReportTarget) {
 
 /** حذف کامل تنظیمات گزارش و اپدیت خودکار این بریج از دیتابیس و حافظه. */
 export async function dropReportTarget(bid: string) {
-  await deleteSetting(KEY(bid));
-  await deleteSetting(AUTO_KEY(bid));
+  await Promise.all([
+    deleteSetting(KEY(bid)),
+    deleteSetting(AUTO_KEY(bid)),
+    deleteSetting(`bquotaPending:${bid}`),
+    clearBridgeQuota(bid),
+  ]);
   REPORTS.delete(bid);
 }
 
@@ -199,6 +208,20 @@ async function applyDesired(bid: string, raw: unknown, force = false): Promise<b
   const o = obj(raw);
   applyRemote(bid, o.remote);
 
+  // وضعیت ترافیک (فقط نمایشی) و پر شدن سقف (که مسیر ریورس این بریج را قطع می‌کند)
+  const nextQuota = normalizeQuotaView(o.quota);
+  const prevQuota = await getBridgeQuota(bid);
+  const quotaChanged = JSON.stringify(prevQuota) !== JSON.stringify(nextQuota);
+  if (quotaChanged) {
+    await setBridgeQuota(bid, nextQuota);
+    if (nextQuota) {
+      const crossed = crossedQuotaLevelsBetween(prevQuota, nextQuota);
+      if (crossed.length) {
+        await emitQuotaNotice(nextQuota.name, nextQuota.usedBytes, nextQuota.limitGb, prevQuota?.level ?? 0, nextQuota.level);
+      }
+    }
+  }
+
   const override = (Array.isArray(o.cdnOverride) ? o.cdnOverride : []).filter(isCdn);
   const active = isProto(o.protoActive) ? o.protoActive : null;
 
@@ -213,8 +236,19 @@ async function applyDesired(bid: string, raw: unknown, force = false): Promise<b
   const auto = force || (await cdnAutoUpdateOf(bid));
   const cdnChanged = auto ? await applyCdnFrom(bid, o.cdn) : false;
 
+  const quotaBlockChanged = (prevQuota?.level === 2) !== (nextQuota?.level === 2);
+  const quotaPendingKey = `bquotaPending:${bid}`;
+  let quotaApplyPending = (await getSetting<boolean>(quotaPendingKey, false)) === true;
+  if (quotaBlockChanged && !quotaApplyPending) {
+    quotaApplyPending = true;
+    await setSetting(quotaPendingKey, true);
+  }
+
   // applyConfig خودش تصمیم می‌گیرد زنده اعمال کند یا (در سوئیچ/تغییر CDN) ری‌استارت کند.
-  if (cdnChanged || monChanged) await applyConfig();
+  if (cdnChanged || monChanged || quotaApplyPending) {
+    const applied = await applyConfig().catch(() => ({ ok: false, msgs: [] }));
+    if (quotaApplyPending && applied.ok) await setSetting(quotaPendingKey, false);
+  }
   if (overrideChanged || cdnChanged) {
     // سوئیچ CDN از سمت پورتال: مانیتور آی‌پی تمیز بلافاصله فعال شود، IP همان CDN را جایگزین کند و منتظر نمونه بماند.
     try {
@@ -224,7 +258,7 @@ async function applyDesired(bid: string, raw: unknown, force = false): Promise<b
       /* monitor will retry on its own tick */
     }
   }
-  return monChanged || cdnChanged;
+  return monChanged || cdnChanged || quotaBlockChanged;
 }
 
 /** سمت بریج: دریافت دستی تنظیمات CDN و پروتکل از پورتال. */

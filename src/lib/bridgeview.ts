@@ -4,7 +4,9 @@ import { getReportLink, isPortalRevoked } from "./bridgemon";
 import { cdnViewOf, getCdnSettings, type CdnSettings } from "./netmon";
 import { getProtoSettings, protoViewOf, type ProtoSettings } from "./protomon";
 import { getEffectiveCleanIps } from "./cleanips";
-import { listBridges } from "./store";
+import { getConfig, listBridges } from "./store";
+import { getBridgeQuota, getNodeQuotaViews } from "./quota";
+import type { QuotaView } from "./quota-view";
 import { CDNS, CDN_LABEL, PROTOS, type Cdn, type Proto } from "./types";
 
 export interface BridgeProviderView {
@@ -46,6 +48,8 @@ export interface BridgeMonView {
   };
   /** آی‌پی تمیز فعال هر CDN (برای هر سه پروتکل همان CDN). */
   cleanIps: Record<Cdn, string>;
+  /** مصرف و سقف ترافیک این تانل (روی پورتال از آمار لوکیشن، روی بریج از آخرین وضعیت دریافتی از پورتال). */
+  quota: QuotaView | null;
   live: boolean;
   /** روی بریج: پورتال گزارش این بریج را رد کرده (لوکیشن حذف شده یا UUID چرخیده). */
   portalRevoked?: boolean;
@@ -57,6 +61,8 @@ export interface BridgeMonView {
 /** وضعیت همه‌ی بریج‌های این سرور (فقط روی سرور خارج معنی دارد). */
 export async function buildBridgeViews(): Promise<BridgeMonView[]> {
   const rows = await listBridges();
+  const cfg = await getConfig();
+  const portalQuotas = cfg.role === "iran" ? await getNodeQuotaViews(rows.map((b) => b.id)) : {};
   const views: BridgeMonView[] = [];
   for (const b of rows) {
     const m = await getBridgeMon(b.id);
@@ -105,6 +111,7 @@ export async function buildBridgeViews(): Promise<BridgeMonView[]> {
         settings: await getProtoSettings(b.id),
       },
       cleanIps: await getEffectiveCleanIps(b.id),
+      quota: cfg.role === "iran" ? portalQuotas[b.id] ?? null : await getBridgeQuota(b.id),
       live: !!bridgeLive(b.id) && !revoked,
       portalRevoked: revoked,
       portalMessage: revoked ? link?.message : undefined,

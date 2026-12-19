@@ -1,5 +1,6 @@
 import { listBridges } from "./store";
 import { getEffectiveCleanIps } from "./cleanips";
+import { getBridgeQuota } from "./quota";
 import type { Config } from "./types";
 import type { BridgeView } from "./xray";
 
@@ -10,7 +11,8 @@ export async function loadBridgeViews(cfg: Config): Promise<BridgeView[]> {
     const out: BridgeView[] = [];
     for (const b of rows) {
       const cleanIps = await getEffectiveCleanIps(b.id);
-      out.push({ id: b.id, name: b.name, uuid: b.uuid, cdn: b.cdn, cleanIps });
+      const quota = await getBridgeQuota(b.id);
+      out.push({ id: b.id, name: b.name, uuid: b.uuid, cdn: b.cdn, cleanIps, quotaBlocked: quota?.level === 2 });
     }
     return out;
   }
