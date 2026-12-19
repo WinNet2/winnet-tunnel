@@ -35,6 +35,7 @@ export interface UpdateInfo {
 interface UpdateCache {
   checkedAt: number;
   xrayCurrent?: string;
+  xrayCheckedAt?: number;
   panelLatest?: string;
   panelUrl?: string;
   panelError?: string;
@@ -49,6 +50,7 @@ const JOB_KEY = "updateJob";
 const CACHE_KEY = "updateCache";
 const NOTIFIED_KEY = "updateNotified";
 const CHECK_MS = 6 * 60 * 60_000;
+const XRAY_VERSION_MS = 5 * 60_000;
 const PANEL_RAW = "https://raw.githubusercontent.com/WinNet2/winnet-tunnel/main/package.json";
 const PANEL_REPO_URL = "https://github.com/WinNet2/winnet-tunnel";
 const XRAY_RELEASE_API = "https://api.github.com/repos/XTLS/Xray-core/releases/latest";
@@ -197,9 +199,13 @@ function buildInfo(cache: UpdateCache, busy: boolean): UpdateInfo {
   };
 }
 
-async function currentCacheWithVersions(): Promise<UpdateCache> {
+async function currentCacheWithVersions(force = false): Promise<UpdateCache> {
   const c = await getSetting<UpdateCache>(CACHE_KEY, { checkedAt: 0 });
-  c.xrayCurrent = await readXrayVersion();
+  if (force || !c.xrayCurrent || !c.xrayCheckedAt || Date.now() - c.xrayCheckedAt > XRAY_VERSION_MS) {
+    c.xrayCurrent = await readXrayVersion();
+    c.xrayCheckedAt = Date.now();
+    await setSetting(CACHE_KEY, c);
+  }
   return c;
 }
 
@@ -271,7 +277,7 @@ export async function checkUpdates(force = false): Promise<UpdateInfo> {
     // If both GitHub checks failed, retry after 30 minutes instead of six hours.
     if (!pRes.ok && !xRes.ok) next.checkedAt = Date.now() - CHECK_MS + 30 * 60_000;
     await setSetting(CACHE_KEY, next);
-    const info = buildInfo(await currentCacheWithVersions(), hasLiveJob(await getUpdateJob()) || !!G.__winnetUpdateBusy);
+    const info = buildInfo(await currentCacheWithVersions(force), hasLiveJob(await getUpdateJob()) || !!G.__winnetUpdateBusy);
     await notifyNewVersions(info);
     return info;
   } finally {
@@ -585,6 +591,10 @@ async function runXrayUpdate(job: UpdateJob): Promise<void> {
         await sh(`cp -f ${JSON.stringify(bak)} ${JSON.stringify(XRAY_BIN)} && systemctl restart winnet-xray`, 30000);
         throw new Error("Xray بعد از آپدیت بالا نیامد؛ نسخه‌ی قبلی بازگردانی شد");
       }
+      const cache = await getSetting<UpdateCache>(CACHE_KEY, { checkedAt: 0 });
+      cache.xrayCurrent = relInfo.version;
+      cache.xrayCheckedAt = Date.now();
+      await setSetting(CACHE_KEY, cache);
       job.status = "done";
       job.finishedAt = Date.now();
       await saveJob(job);

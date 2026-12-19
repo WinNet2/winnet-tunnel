@@ -276,7 +276,7 @@ export default function MaintenancePanel() {
           <Switch checked={bk.sendTelegram} onChange={(v) => setBk({ ...bk, sendTelegram: v })} label={i18nT("\u0627\u0631\u0633\u0627\u0644 \u0628\u0647 \u062A\u0644\u06AF\u0631\u0627\u0645")}/>
         </Row>
         <Field label={i18nT("\u062A\u0639\u062F\u0627\u062F \u0646\u0633\u062E\u0647 \u0646\u06AF\u0647\u200C\u062F\u0627\u0631\u06CC\u200C\u0634\u062F\u0647 \u0631\u0648\u06CC \u0633\u0631\u0648\u0631")} hint={i18nT("\u0646\u0633\u062E\u0647\u200C\u0647\u0627\u06CC \u0642\u062F\u06CC\u0645\u06CC\u200C\u062A\u0631 \u062E\u0648\u062F\u06A9\u0627\u0631 \u062D\u0630\u0641 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.")}>
-          <input className={input} type="number" min={1} max={60} value={bk.keep} onChange={(e) => setBk({ ...bk, keep: Number(e.target.value) })}/>
+          <input className={input} type="number" min={1} max={60} step={1} value={bk.keep} onChange={(e) => setBk({ ...bk, keep: Number(e.target.value) })}/>
         </Field>
         <div className="flex flex-wrap items-center gap-2">
           <button className="btn btn-sm" disabled={!!busy || restoreRunning || uploadPct !== null} onClick={() => fileRef.current?.click()}>

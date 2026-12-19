@@ -311,12 +311,12 @@ export default function NodesView({ nodes, nextPort, traffic }: {
             </Field>
             <Field label={i18nT("\u067E\u0648\u0631\u062A SOCKS \u0644\u0648\u06A9\u0627\u0644")} hint={i18nT("\u0641\u0642\u0637 \u0631\u0648\u06CC 127.0.0.1 \u06AF\u0648\u0634 \u0645\u06CC\u200C\u062F\u0647\u062F.")}>
               <div className="flex gap-2">
-                <input className="field ltr" dir="ltr" inputMode="numeric" value={form.port} onChange={(e) => setForm({ ...form, port: e.target.value.replace(/\D/g, "") })}/>
+                <input className="field ltr" dir="ltr" type="number" min={1} max={65535} step={1} value={form.port} onChange={(e) => setForm({ ...form, port: e.target.value.replace(/\D/g, "") })}/>
                 <button type="button" className="btn" onClick={() => setForm({ ...form, port: String(nextPort) })} title={i18nT("\u067E\u06CC\u0634\u0646\u0647\u0627\u062F \u062E\u0648\u062F\u06A9\u0627\u0631")}><Icon name="dice" size={16}/></button>
               </div>
             </Field>
             <Field label={i18nT("\u0633\u0642\u0641 \u062A\u0631\u0627\u0641\u06CC\u06A9 (GB)")} hint={i18nT("\u06F0 = \u0628\u062F\u0648\u0646 \u0645\u062D\u062F\u0648\u062F\u06CC\u062A. \u0645\u062C\u0645\u0648\u0639 \u0622\u067E\u0644\u0648\u062F \u0648 \u062F\u0627\u0646\u0644\u0648\u062F\u061B \u0628\u0627 \u0639\u0628\u0648\u0631 \u0627\u0632 \u06F8\u06F0\u066A \u0648 \u06F1\u06F0\u06F0\u066A \u0647\u0634\u062F\u0627\u0631 \u0645\u06CC\u200C\u062F\u0647\u062F.")}>
-              <input className="field ltr" dir="ltr" inputMode="numeric" value={form.limit} onChange={(e) => setForm({ ...form, limit: e.target.value.replace(/\D/g, "") })} placeholder="0"/>
+              <input className="field ltr" dir="ltr" type="number" min={0} step={1} value={form.limit} onChange={(e) => setForm({ ...form, limit: e.target.value.replace(/\D/g, "") })} placeholder="0"/>
             </Field>
             <div className="flex justify-end gap-2 pt-2">
               <button className="btn" onClick={() => setForm(null)}>{i18nT("\u0627\u0646\u0635\u0631\u0627\u0641")}</button>

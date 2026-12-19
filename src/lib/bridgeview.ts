@@ -3,7 +3,8 @@ import { getBridgeMon } from "./bridgemon";
 import { getReportLink, isPortalRevoked } from "./bridgemon";
 import { cdnViewOf, getCdnSettings, type CdnSettings } from "./netmon";
 import { getProtoSettings, protoViewOf, type ProtoSettings } from "./protomon";
-import { getEffectiveCleanIps } from "./cleanips";
+import { getBridgeCleanState, getEffectiveCleanIps, type BridgeCleanState } from "./cleanips";
+import { cleanStatesOf, getCleanSwitchInfo, type CleanIpHealth, type CleanSwitchInfo } from "./cleanmon";
 import { getConfig, listBridges } from "./store";
 import { getBridgeQuota, getNodeQuotaViews } from "./quota";
 import type { QuotaView } from "./quota-view";
@@ -18,6 +19,13 @@ export interface BridgeProviderView {
   address: string;
   host: string;
   sni: string;
+}
+
+/** وضعیت مانیتور آی‌پی تمیز (فقط روی بریج، برای داشبورد). */
+export interface BridgeCleanMonView {
+  state: BridgeCleanState;
+  health: CleanIpHealth[];
+  switchInfo: Partial<Record<Cdn, CleanSwitchInfo>>;
 }
 
 export interface BridgeMonView {
@@ -48,6 +56,8 @@ export interface BridgeMonView {
   };
   /** آی‌پی تمیز فعال هر CDN (برای هر سه پروتکل همان CDN). */
   cleanIps: Record<Cdn, string>;
+  /** وضعیت سلامت و سوئیچ مانیتور آی‌پی تمیز؛ فقط در پاسخ خام getBridgesAction روی بریج پر می‌شود. */
+  clean?: BridgeCleanMonView;
   /** مصرف و سقف ترافیک این تانل (روی پورتال از آمار لوکیشن، روی بریج از آخرین وضعیت دریافتی از پورتال). */
   quota: QuotaView | null;
   live: boolean;

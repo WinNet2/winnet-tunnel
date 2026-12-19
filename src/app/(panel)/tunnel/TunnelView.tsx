@@ -166,7 +166,7 @@ export default function TunnelView({ initial }: {
                     </div>
                     <div className={`mt-4 space-y-3 ${s.enabled ? "" : "pointer-events-none opacity-40"}`}>
                       <Field label={i18nT("\u067E\u0648\u0631\u062A \u062A\u0627\u0646\u0644")}>
-                        <input className={`field ltr ${isDup ? "!border-rose-400/70" : ""}`} dir="ltr" inputMode="numeric" value={s.port || ""} onChange={(e) => setProto(p, { port: Number(e.target.value.replace(/\D/g, "")) })}/>
+                        <input className={`field ltr ${isDup ? "!border-rose-400/70" : ""}`} dir="ltr" type="number" min={1} max={65535} step={1} value={s.port || ""} onChange={(e) => setProto(p, { port: Number(e.target.value.replace(/\D/g, "")) })}/>
                       </Field>
                       <div className="flex flex-wrap gap-1.5">
                         {CDN_PORTS.map((n) => (<button key={n} type="button" onClick={() => setProto(p, { port: n })} className={`rounded-lg border px-2 py-1 text-[0.72rem] ltr transition ${s.port === n ? "border-cyan-400/60 bg-cyan-400/15 text-cyan-100" : "border-white/10 text-slate-400 hover:border-white/25"}`}>{n}</button>))}

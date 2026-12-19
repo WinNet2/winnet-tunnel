@@ -56,7 +56,7 @@ import { deleteBridgeMon, getBridgeMon, normalizeBridgeCdn, saveBridgeMon } from
 import { cdnTickFor, saveCdnMonFor, saveCdnSettings, type CdnSettings } from "@/lib/netmon";
 import { protoTickFor, setProtoAutoFor, setProtoActiveFor, saveProtoSettings, type ProtoSettings } from "@/lib/protomon";
 import { dropSuggestions } from "@/lib/tgbot";
-import { buildBridgeViews, type BridgeMonView, type BridgeProviderView } from "@/lib/bridgeview";
+import { buildBridgeViews, type BridgeCleanMonView, type BridgeMonView, type BridgeProviderView } from "@/lib/bridgeview";
 import { clearBridgeQuota } from "@/lib/quota";
 import {
   cdnAutoUpdateOf,
@@ -73,7 +73,7 @@ const fail = (error: string): Res<never> => ({ ok: false, error });
 const str = (v: unknown) => String(v ?? "").trim();
 const LIVE_MS = 60_000;
 
-export type { BridgeMonView, BridgeProviderView, CleanIpHealth, CleanSwitchInfo, CleanSettings, CdnSettings, ProtoSettings, BridgeCleanState, CleanIpSummary };
+export type { BridgeCleanMonView, BridgeMonView, BridgeProviderView, CleanIpHealth, CleanSwitchInfo, CleanSettings, CdnSettings, ProtoSettings, BridgeCleanState, CleanIpSummary };
 
 export interface BridgesData {
   role: "iran" | "kharej";
@@ -131,7 +131,11 @@ async function build(): Promise<BridgesData> {
     });
     return { role: "iran", bridges, autoUpdate: {} };
   }
-  return { role: "kharej", bridges: await buildBridgeViews(), autoUpdate: await autoUpdateMap() };
+  const bridges = await Promise.all((await buildBridgeViews()).map(async (b) => {
+    const [state, switchInfo] = await Promise.all([getBridgeCleanState(b.id), getCleanSwitchInfo(b.id)]);
+    return { ...b, clean: { state, health: cleanStatesOf(b.id), switchInfo } };
+  }));
+  return { role: "kharej", bridges, autoUpdate: await autoUpdateMap() };
 }
 
 export async function getBridgesAction(): Promise<Res<BridgesData>> {

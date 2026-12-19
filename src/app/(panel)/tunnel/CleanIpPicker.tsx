@@ -182,7 +182,7 @@ export default function CleanIpPicker({ b, onData }: {
             return (<label key={cdn} className="block min-w-0">
                 <span className="mb-1.5 block text-[0.72rem] font-medium text-slate-400">{i18nTV("آی‌پی تمیز دستی ⟦0⟧ (برای همه‌ی پروتکل‌های همین CDN)", CDN_LABEL[cdn])}</span>
                 <div className="flex min-w-0 flex-wrap gap-2">
-                  <input className="field ltr min-w-0 flex-1 basis-[10rem]" dir="ltr" inputMode="text" spellCheck={false}
+                  <input className="field ltr font-vazir min-w-0 flex-1 basis-[10rem]" dir="ltr" inputMode="text" spellCheck={false}
                     placeholder={i18nT("مثلاً 104.16.1.1 (خالی = خودکار از لیست اسکن‌شده)")}
                     value={val} disabled={!!busy}
                     onChange={(e) => changeInput(cdn, e.target.value)}

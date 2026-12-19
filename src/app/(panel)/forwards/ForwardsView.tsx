@@ -193,7 +193,7 @@ export default function ForwardsView({ forwards, nodes }: {
               </select>
             </Field>
             <div className="grid grid-cols-2 gap-3">
-              <Field label={i18nT("\u067E\u0648\u0631\u062A \u0631\u0648\u06CC \u0627\u06CC\u0631\u0627\u0646")}><input className="field ltr" dir="ltr" inputMode="numeric" value={form.localPort} onChange={(e) => setForm({ ...form, localPort: e.target.value.replace(/\D/g, "") })}/></Field>
+              <Field label={i18nT("\u067E\u0648\u0631\u062A \u0631\u0648\u06CC \u0627\u06CC\u0631\u0627\u0646")}><input className="field ltr" dir="ltr" type="number" min={1} max={65535} step={1} value={form.localPort} onChange={(e) => setForm({ ...form, localPort: e.target.value.replace(/\D/g, "") })}/></Field>
               <Field label={i18nT("\u0634\u0628\u06A9\u0647")}>
                 <select className="field" value={form.network} onChange={(e) => setForm({ ...form, network: e.target.value })}>
                   <option value="tcp">TCP</option>
@@ -202,7 +202,7 @@ export default function ForwardsView({ forwards, nodes }: {
                 </select>
               </Field>
               <Field label={i18nT("\u0622\u062F\u0631\u0633 \u0645\u0642\u0635\u062F")}><input className="field ltr" dir="ltr" value={form.targetHost} onChange={(e) => setForm({ ...form, targetHost: e.target.value })} placeholder="example.com"/></Field>
-              <Field label={i18nT("\u067E\u0648\u0631\u062A \u0645\u0642\u0635\u062F")}><input className="field ltr" dir="ltr" inputMode="numeric" value={form.targetPort} onChange={(e) => setForm({ ...form, targetPort: e.target.value.replace(/\D/g, "") })}/></Field>
+              <Field label={i18nT("\u067E\u0648\u0631\u062A \u0645\u0642\u0635\u062F")}><input className="field ltr" dir="ltr" type="number" min={1} max={65535} step={1} value={form.targetPort} onChange={(e) => setForm({ ...form, targetPort: e.target.value.replace(/\D/g, "") })}/></Field>
             </div>
             <p className="text-xs leading-6 text-slate-500">{i18nT("\u0645\u0642\u0635\u062F \u0627\u0632 \u0633\u0645\u062A \u0633\u0631\u0648\u0631 \u062E\u0627\u0631\u062C \u0628\u0627\u0632 \u0645\u06CC\u200C\u0634\u0648\u062F \u0648 \u0628\u0627\u06CC\u062F \u0622\u062F\u0631\u0633 \u0639\u0645\u0648\u0645\u06CC \u0628\u0627\u0634\u062F\u061B \u0622\u062F\u0631\u0633\u200C\u0647\u0627\u06CC \u062F\u0627\u062E\u0644\u06CC \u0645\u0633\u062F\u0648\u062F \u0647\u0633\u062A\u0646\u062F.")}</p>
             <div className="flex justify-end gap-2 pt-1">

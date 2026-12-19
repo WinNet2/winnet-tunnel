@@ -168,7 +168,7 @@ export default function SslCard({ initial }: {
 
         <Field label={i18nT("\u067E\u0648\u0631\u062A \u067E\u0646\u0644")} hint={i18nT("\u06F1 \u062A\u0627 \u06F6\u06F5\u06F5\u06F3\u06F5. \u062E\u0627\u0644\u06CC \u0628\u06AF\u0630\u0627\u0631\u06CC\u062F \u062A\u0627 \u067E\u0648\u0631\u062A \u062A\u0635\u0627\u062F\u0641\u06CC (\u06F2\u06F0\u06F0\u06F0\u06F0 \u062A\u0627 \u06F6\u06F0\u06F0\u06F0\u06F0) \u0627\u0646\u062A\u062E\u0627\u0628 \u0634\u0648\u062F. \u0628\u0627 \u062A\u063A\u06CC\u06CC\u0631 \u067E\u0648\u0631\u062A\u060C \u067E\u0646\u0644 \u0686\u0646\u062F \u062B\u0627\u0646\u06CC\u0647 \u0631\u06CC\u200C\u0627\u0633\u062A\u0627\u0631\u062A \u0645\u06CC\u200C\u0634\u0648\u062F.")}>
           <div className="space-y-2">
-            <input className="field ltr w-full" dir="ltr" inputMode="numeric" value={port} maxLength={5} onChange={(e) => setPort(e.target.value.replace(/\D/g, ""))} placeholder={i18nT("\u062E\u0627\u0644\u06CC = \u062A\u0635\u0627\u062F\u0641\u06CC")}/>
+            <input className="field ltr w-full" dir="ltr" type="number" min={1} max={65535} step={1} value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, ""))} placeholder={i18nT("\u062E\u0627\u0644\u06CC = \u062A\u0635\u0627\u062F\u0641\u06CC")}/>
             <div className="flex gap-2">
               <button type="button" className="btn btn-primary" disabled={busy !== "" || portUnchanged} onClick={() => applyPort(port.trim(), false)}>
                 {busy === "port" ? <Spinner /> : null}{" " + i18nT("\u0630\u062E\u06CC\u0631\u0647 \u067E\u0648\u0631\u062A") + " "}</button>

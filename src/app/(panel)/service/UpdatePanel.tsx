@@ -46,6 +46,17 @@ export default function UpdatePanel() {
         const t = setInterval(() => void load(), live ? 1500 : 2500);
         return () => clearInterval(t);
     }, [live, gone, load]);
+    useEffect(() => {
+        if (live || gone)
+            return;
+        const t = setInterval(() => { if (!document.hidden) void load(); }, 15000);
+        const vis = () => { if (!document.hidden) void load(); };
+        document.addEventListener("visibilitychange", vis);
+        return () => {
+            clearInterval(t);
+            document.removeEventListener("visibilitychange", vis);
+        };
+    }, [live, gone, load]);
     async function check() {
         setBusy("check");
         try {

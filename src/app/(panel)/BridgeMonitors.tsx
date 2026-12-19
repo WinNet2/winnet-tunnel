@@ -5,6 +5,7 @@ import { getBridgesAction, type BridgesData } from "@/app/bridge-actions";
 import { Icon } from "@/components/ui";
 import Pager, { SlidePage } from "@/components/Pager";
 import CdnMonitor from "./tunnel/CdnMonitor";
+import BridgeCleanIps from "./BridgeCleanIps";
 import { onCleanIpsChanged } from "@/lib/clean-sync";
 const PER_PAGE = 1;
 /** مانیتور CDN و پروتکل بریج‌ها در داشبورد؛ هر صفحه یک تانل. روی پورتال کنترل کامل، روی بریج فقط نمایش. */
@@ -56,5 +57,6 @@ export default function BridgeMonitors() {
         </div>
       </SlidePage>
       {pages > 1 && <Pager page={cur + 1} pages={pages} onChange={(p) => setPage(p - 1)}/>}
+      {readOnly && <BridgeCleanIps bridges={d.bridges}/>}
     </div>);
 }

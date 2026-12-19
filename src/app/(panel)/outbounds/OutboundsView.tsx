@@ -9,6 +9,8 @@ import Pager, { SlidePage } from "@/components/Pager";
 import type { PingMode } from "@/lib/routing";
 import WarpMasqueModal from "./WarpMasqueModal";
 const PER_PAGE = 8;
+const PING_ROWS = 10;
+const PING_PER_PAGE = PING_ROWS * 2;
 const PING_OPTIONS: {
     mode: PingMode;
     label: string;
@@ -25,6 +27,7 @@ export default function OutboundsView() {
     const [rows, setRows] = useState<PingRow[] | null>(null);
     const [busy, setBusy] = useState(false);
     const [page, setPage] = useState(0);
+    const [pingPage, setPingPage] = useState(0);
     const [warpOpen, setWarpOpen] = useState(false);
     const inFlight = useRef(false);
     const sortedRows = useMemo(() => {
@@ -58,8 +61,10 @@ export default function OutboundsView() {
         setBusy(true);
         try {
             const r = await pingExitsAction(mode);
-            if (r.ok && r.data)
+            if (r.ok && r.data) {
                 setRows(r.data);
+                setPingPage(0);
+            }
             else
                 toast("error", r.error ?? i18nT("\u062A\u0633\u062A \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F."));
         }
@@ -81,6 +86,9 @@ export default function OutboundsView() {
     const pages = Math.max(1, Math.ceil(d.bridgeOutbounds.length / PER_PAGE));
     const cur = Math.min(page, pages - 1);
     const items = d.bridgeOutbounds.slice(cur * PER_PAGE, cur * PER_PAGE + PER_PAGE);
+    const pingPages = Math.max(1, Math.ceil((sortedRows?.length ?? 0) / PING_PER_PAGE));
+    const pingCur = Math.min(pingPage, pingPages - 1);
+    const pingItems = sortedRows?.slice(pingCur * PING_PER_PAGE, pingCur * PING_PER_PAGE + PING_PER_PAGE) ?? [];
     return (<div>
       <PageHeader title={i18nT("اوتباندها")} subtitle={i18nT("\u062E\u0631\u0648\u062C\u06CC\u200C\u0647\u0627\u06CC \u0627\u06CC\u0646 \u0628\u0631\u06CC\u062C. \u062F\u0631 \u0635\u0641\u062D\u0647 Routing \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC\u062F \u062A\u0631\u0627\u0641\u06CC\u06A9 \u0647\u0631 \u0627\u06CC\u0646\u0628\u0627\u0646\u062F \u0631\u0627 \u0628\u0647 \u06CC\u06A9\u06CC \u0627\u0632 \u0627\u06CC\u0646\u200C\u0647\u0627 \u0628\u0641\u0631\u0633\u062A\u06CC\u062F.")}/>
 
@@ -128,8 +136,9 @@ export default function OutboundsView() {
 
         {sortedRows === null ? (<p className="text-xs text-slate-500">{i18nT("\u06CC\u06A9 \u062D\u0627\u0644\u062A \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u0648 \u062A\u0633\u062A \u0631\u0627 \u0634\u0631\u0648\u0639 \u06A9\u0646\u06CC\u062F.")}</p>) : (<>
             <p className="mb-2 text-[0.65rem] text-slate-500">{i18nT("\u0646\u062A\u0627\u06CC\u062C \u0628\u0631 \u0627\u0633\u0627\u0633 \u06A9\u0645\u062A\u0631\u06CC\u0646 \u067E\u06CC\u0646\u06AF \u0645\u0631\u062A\u0628 \u0634\u062F\u0647\u200C\u0627\u0646\u062F")}</p>
-            <div className="grid gap-1.5 sm:grid-cols-2">
-              {sortedRows.map((r) => (<div key={r.id} className={`${CARD_GRID} rounded-lg border border-white/[0.07] bg-white/[0.02] px-3 py-2`}>
+            <SlidePage k={pingCur}>
+              <div className="grid gap-1.5 sm:grid-cols-2">
+              {pingItems.map((r) => (<div key={r.id} className={`${CARD_GRID} rounded-lg border border-white/[0.07] bg-white/[0.02] px-3 py-2`}>
                   <span className="min-w-0 truncate text-xs font-semibold">{r.name}</span>
 
                   <span className="text-center text-[0.7rem] tabular-nums" dir="ltr">
@@ -146,8 +155,10 @@ export default function OutboundsView() {
                       </span>)}
                   </span>
                 </div>))}
-            </div>
-          </>)}
+              </div>
+            </SlidePage>
+            {pingPages > 1 && <Pager page={pingCur + 1} pages={pingPages} onChange={(p) => setPingPage(p - 1)}/>}
+          </>)} 
       </section>
       <WarpMasqueModal open={warpOpen} onClose={() => setWarpOpen(false)} onChanged={() => void load()}/>
     </div>);

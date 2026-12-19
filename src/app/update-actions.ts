@@ -6,6 +6,7 @@ import {
   getUpdateInfo,
   getUpdateJob,
   startUpdate,
+  updateCheckIfDue,
   type UpdateInfo,
   type UpdateJob,
 } from "@/lib/updater";
@@ -24,6 +25,8 @@ async function payload(): Promise<UpdatePanelData> {
 
 export async function getUpdatePanelAction(): Promise<Res<UpdatePanelData>> {
   await assertAdmin();
+  // Lightweight live refresh: only hits GitHub when the cached check is due.
+  void updateCheckIfDue().catch(() => {});
   return { ok: true, data: await payload() };
 }
 
