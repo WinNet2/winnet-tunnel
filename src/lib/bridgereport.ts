@@ -6,6 +6,7 @@ import { applyConfig } from "./apply";
 import { cdnViewOf } from "./netmon";
 import { protoViewOf } from "./protomon";
 import { CDNS, PROTOS, type Cdn, type Proto } from "./types";
+import { getEffectiveCleanIps } from "./cleanips";
 import { clearBridgeQuota, emitQuotaNotice, getBridgeQuota, getNodeQuotaView, setBridgeQuota } from "./quota";
 import { crossedQuotaLevelsBetween, normalizeQuotaView, type QuotaView } from "./quota-view";
 
@@ -38,7 +39,7 @@ type CdnInput = Parameters<typeof normalizeBridgeCdn>[0];
 
 const KEY = (bid: string) => `bridge-report:${bid}`;
 const AUTO_KEY = (bid: string) => `bridge-cdn-auto:${bid}`;
-const PUSH_MS = 5_000;
+const PUSH_MS = 10_000;
 const TIMEOUT_MS = 8_000;
 
 type Obj = Record<string, unknown>;
@@ -52,9 +53,16 @@ const text = (v: unknown) => (typeof v === "string" ? v.slice(0, 300) : "");
 
 // ───── سمت پورتال: نگهداری آخرین گزارش هر نود ─────
 
+/** پورتال از گزارش بریج فقط IP تمیز مؤثر و زمان دریافت را لازم دارد؛ بدنه‌ی کامل قبلی بی‌دلیل ساخته می‌شد. */
+export interface BridgeReportView {
+  id: string;
+  cleanIps: Record<Cdn, string>;
+  reportedAt?: number;
+}
+
 interface Stored {
   at: number;
-  bridges: BridgeMonView[];
+  bridges: BridgeReportView[];
 }
 const G = globalThis as typeof globalThis & {
   __winnetReports?: Map<string, Stored>;
@@ -69,13 +77,13 @@ export function tokenOk(expect: string, got: string): boolean {
   return !!expect && a.length === b.length && timingSafeEqual(a, b);
 }
 
-export function saveReport(nodeId: string, bridges: BridgeMonView[]) {
+export function saveReport(nodeId: string, bridges: BridgeReportView[]) {
   const at = Date.now();
   REPORTS.set(nodeId, { at, bridges: bridges.map((b) => ({ ...b, reportedAt: at })) });
 }
 
 /** گزارش‌های نودهای فعلی؛ گزارش نود حذف‌شده نمایش داده نمی‌شود. */
-export function reportsFor(nodeIds: string[]): BridgeMonView[] {
+export function reportsFor(nodeIds: string[]): BridgeReportView[] {
   return nodeIds.flatMap((id) => REPORTS.get(id)?.bridges ?? []);
 }
 
@@ -124,7 +132,7 @@ async function targetOf(bid: string): Promise<ReportTarget | null> {
   return t.url && t.token && t.nodeId ? (t as ReportTarget) : null;
 }
 
-async function send(t: ReportTarget, view: BridgeMonView): Promise<Desired | null> {
+async function send(t: ReportTarget, view: BridgeReportView): Promise<Desired | null> {
   const res = await fetch(t.url, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -292,12 +300,11 @@ export async function pushReports(): Promise<void> {
   try {
     const cfg = await getConfig();
     if (cfg.role !== "kharej") return;
-    const [bridges, views] = await Promise.all([listBridges(), buildBridgeViews()]);
+    const bridges = await listBridges();
     for (const b of bridges) {
       const t = await targetOf(b.id);
       if (!t) continue;
-      const view = views.find((v) => v.id === b.id);
-      if (!view) continue;
+      const view: BridgeReportView = { id: b.id, cleanIps: await getEffectiveCleanIps(b.id) };
       try {
         const desired = await send(t, view);
         setReportLink(b.id, { ok: true, status: 200, at: Date.now() });

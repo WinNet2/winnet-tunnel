@@ -1,12 +1,14 @@
 "use client";
 import { i18nT, i18nTV } from "@/lib/i18n";
+import { runtimeT } from "@/lib/i18n-runtime";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { deleteBackupAction, getMaintenanceAction, getRestoreJobAction, runBackupAction, runCleanupAction, saveBackupAction, saveRetentionAction, saveNotifAction, saveTelegramAction, startRestoreAction, testTelegramAction, } from "@/app/maintenance-actions";
+import { deleteBackupAction, getMaintenanceAction, getRestoreJobAction, runBackupAction, runCleanupAction, saveBackupAction, saveRetentionAction, saveNotifAction, saveNotifPolicyAction, saveTelegramAction, startRestoreAction, testNotifCategoryAction, testTelegramAction, } from "@/app/maintenance-actions";
 import type { RestoreJob } from "@/lib/backup";
 import { Field, Icon, Spinner, Switch, fmtBytes, timeAgo, useUI } from "@/components/ui";
 import { EVERY, EVERY_LABEL, WEEKDAYS, type BackupCfg, type Every, type MaintData, type RetentionCfg, } from "@/lib/maintenance-types";
-import { NOTIF_HINT, NOTIF_KEYS, NOTIF_LABEL, type NotifPrefs } from "@/lib/notif-types";
+import { NOTIF_HINT, NOTIF_KEYS, NOTIF_LABEL, NOTIF_SAMPLE, type NotifKey, type NotifPolicy, type NotifPrefs } from "@/lib/notif-types";
 const input = "w-full rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-sm outline-none transition focus:border-cyan-400/50";
+const HOURS = Array.from({ length: 24 }, (_, i) => i);
 interface TgForm {
     enabled: boolean;
     token: string;
@@ -77,6 +79,7 @@ export default function MaintenancePanel() {
     const [bk, setBk] = useState<BackupCfg | null>(null);
     const [rt, setRt] = useState<RetentionCfg | null>(null);
     const [notif, setNotif] = useState<NotifPrefs | null>(null);
+    const [notifPolicy, setNotifPolicy] = useState<NotifPolicy | null>(null);
     const [busy, setBusy] = useState<string | null>(null);
     const [restoreJob, setRestoreJob] = useState<RestoreJob | null>(null);
     const [uploadPct, setUploadPct] = useState<number | null>(null);
@@ -92,6 +95,7 @@ export default function MaintenancePanel() {
         setBk(r.data.backup);
         setRt(r.data.retention);
         setNotif(r.data.notif);
+        setNotifPolicy(r.data.notifPolicy);
         const rj = await getRestoreJobAction();
         if (rj.ok && rj.data !== undefined)
             setRestoreJob(rj.data);
@@ -112,6 +116,26 @@ export default function MaintenancePanel() {
         }
         catch {
             toast("error", i18nT("\u062E\u0637\u0627\u06CC \u063A\u06CC\u0631\u0645\u0646\u062A\u0638\u0631\u0647"));
+        }
+        finally {
+            setBusy(null);
+        }
+    }
+    async function testNotif(k: NotifKey) {
+        const sample = `${i18nT("نمونه‌ی اعلان پنل:")} ${i18nT(NOTIF_SAMPLE[k])}`;
+        toast("info", sample, 8000);
+        if (k === "info" || busy)
+            return;
+        setBusy(`nt:${k}`);
+        try {
+            const r = await testNotifCategoryAction(k);
+            if (r.ok)
+                toast("ok", `${i18nT("پیام آزمایشی این دسته به تلگرام ارسال شد.")}\n${sample}`, 10000);
+            else
+                toast("error", `${runtimeT(r.error ?? i18nT("ارسال پیام آزمایشی ناموفق بود."))}\n${sample}`, 10000);
+        }
+        catch {
+            toast("error", i18nT("ارتباط با سرور برقرار نشد."));
         }
         finally {
             setBusy(null);
@@ -218,7 +242,7 @@ export default function MaintenancePanel() {
             xhr.send(fd);
         });
     }
-    if (!d || !tg || !bk || !rt || !notif)
+    if (!d || !tg || !bk || !rt || !notif || !notifPolicy)
         return <div className="skeleton h-64"/>;
     const restoreRunning = restoreJob?.status === "running";
     const stepDone = restoreJob ? restoreJob.steps.filter((s) => s.status === "ok").length : 0;
@@ -245,7 +269,10 @@ export default function MaintenancePanel() {
         </Field>
       </Card>
 
-      <Card title={i18nT("\u0646\u0648\u0639 \u0627\u0639\u0644\u0627\u0646\u200C\u0647\u0627 (\u067E\u0646\u0644 \u0648 \u062A\u0644\u06AF\u0631\u0627\u0645)")} icon="shield" footer={<button className="btn btn-sm btn-primary" disabled={!!busy} onClick={() => run("notif", () => saveNotifAction(notif), i18nT("\u0627\u0639\u0644\u0627\u0646\u200C\u0647\u0627 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F"))}>
+      <Card title={i18nT("نوع اعلان‌ها (پنل و تلگرام)")} icon="shield" footer={<button className="btn btn-sm btn-primary" disabled={!!busy} onClick={() => run("notif", async () => {
+          const a = await saveNotifAction(notif);
+          return a.ok ? saveNotifPolicyAction(notifPolicy) : a;
+      }, i18nT("اعلان‌ها ذخیره شد"))}>
             {busy === "notif" && <Spinner size={14}/>}{" " + i18nT("\u0630\u062E\u06CC\u0631\u0647 \u0627\u0639\u0644\u0627\u0646\u200C\u0647\u0627") + " "}</button>}>
         <p className="text-xs leading-6 text-slate-500">{i18nT("هر دسته را جداگانه برای پنل و تلگرام کنترل کنید؛ رویدادهای اطلاعاتی فقط در پنل نمایش داده می‌شوند و به تلگرام فرستاده نمی‌شوند.")}</p>
         <div className="divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/[0.06]">
@@ -254,11 +281,37 @@ export default function MaintenancePanel() {
                 <div className="break-words text-sm text-slate-200">{i18nT(NOTIF_LABEL[k])}</div>
                 <div className="break-words text-xs leading-5 text-slate-500">{i18nT(NOTIF_HINT[k])}</div>
               </div>
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                <button type="button" className="btn btn-ghost btn-sm px-2 py-0.5 text-[0.68rem]" disabled={!!busy} onClick={() => void testNotif(k)} title={k === "info" ? i18nT("نمایش نمونه‌ی این دسته در پنل") : i18nT("تست این دسته: نمایش نمونه در پنل و ارسال به تلگرام")}>
+                  {busy === `nt:${k}` && <Spinner size={12}/>}{" " + i18nT("تست") + " "}
+                </button>
                 <button type="button" aria-pressed={notif.panel[k]} title={i18nT("نمایش این دسته در پنل")} onClick={() => setNotif({ ...notif, panel: { ...notif.panel, [k]: !notif.panel[k] } })} className={`badge ${notif.panel[k] ? "badge-ok" : "badge-mute"}`}>{" " + i18nT("\u067E\u0646\u0644") + " "}</button>
                 {k !== "info" && (<button type="button" aria-pressed={notif.telegram[k]} title={i18nT("ارسال این دسته به تلگرام")} onClick={() => setNotif({ ...notif, telegram: { ...notif.telegram, [k]: !notif.telegram[k] } })} className={`badge ${notif.telegram[k] ? "badge-ok" : "badge-mute"}`}>{" " + i18nT("\u062A\u0644\u06AF\u0631\u0627\u0645") + " "}</button>)}
               </div>
             </div>))}
+        </div>
+        <div className="rounded-xl border border-white/[0.08] bg-white/[0.03] p-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 flex-1 basis-48">
+              <div className="text-sm text-slate-200">{i18nT("سکوت شبانه تلگرام")}</div>
+              <div className="break-words text-xs leading-5 text-slate-500">{i18nT("در بازه‌ی سکوت، اعلان‌های غیرحیاتی جمع می‌شوند و بعد از پایان بازه یک خلاصه ارسال می‌شود. قطع/برگشت اتصال و خطاهای سطح error همیشه فوری ارسال می‌شوند. اگر ساعت شروع و پایان یکی باشد، سکوت غیرفعال است. ساعت‌ها بر اساس منطقه‌ی زمانی پنل‌اند.")}</div>
+            </div>
+            <Switch checked={notifPolicy.quietEnabled} onChange={(v) => setNotifPolicy({ ...notifPolicy, quietEnabled: v })} label={i18nT("سکوت شبانه تلگرام")}/>
+          </div>
+          {notifPolicy.quietEnabled && (<div className="mt-3 grid gap-2 sm:grid-cols-2">
+              <label className="block min-w-0">
+                <span className="mb-1 block text-xs text-slate-400">{i18nT("از ساعت")}</span>
+                <select className="field h-9 w-full" value={notifPolicy.quietStart} onChange={(e) => setNotifPolicy({ ...notifPolicy, quietStart: Number(e.target.value) })}>
+                  {HOURS.map((h) => (<option key={h} value={h}>{String(h).padStart(2, "0")}:00</option>))}
+                </select>
+              </label>
+              <label className="block min-w-0">
+                <span className="mb-1 block text-xs text-slate-400">{i18nT("تا ساعت")}</span>
+                <select className="field h-9 w-full" value={notifPolicy.quietEnd} onChange={(e) => setNotifPolicy({ ...notifPolicy, quietEnd: Number(e.target.value) })}>
+                  {HOURS.map((h) => (<option key={h} value={h}>{String(h).padStart(2, "0")}:00</option>))}
+                </select>
+              </label>
+            </div>)}
         </div>
       </Card>
 

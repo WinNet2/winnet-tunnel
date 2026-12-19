@@ -1,5 +1,6 @@
-import { addEvent, getConfig, listNodes, listBridges, saveProbe, addTraffic } from "./store";
+import { addEvent, getConfig, listNodes, listBridges, saveProbe, addTraffic, addOutTrafficBatch } from "./store";
 import { STATS_API_PORT, PROTOS, type NodeRow, type Proto } from "./types";
+import { isOutboundTrafficTag } from "./routing";
 import { XRAY_BIN, isLive, serviceActive, sh } from "./system";
 import { activeProtos } from "./xray";
 import { sampleSystem } from "./sysmetrics";
@@ -24,7 +25,10 @@ interface LiveEntry extends LiveView {}
 
 const MAX_POINTS = 120;
 const FLUSH_MS = 3_000;
+const OUT_FLUSH_MS = 15_000;
 const FAST_MS = 4000;
+/** روی بریج، آمار سنگین Xray را هر ۱۲ ثانیه می‌گیریم (تیک‌های ۴ثانیه‌ای بعدی بدون فرمان می‌مانند). */
+const BRIDGE_STATS_MS = 10_000;
 const PROBE_MS = 20000;
 const USE_WINDOW_MS = 45_000;
 const FAIL_TO_DOWN = 3;
@@ -33,6 +37,7 @@ interface Store {
   states: Map<string, NodeState>;
   live: Map<string, LiveEntry>;
   pending: Map<string, { up: number; down: number }>;
+  outPending: Map<string, { up: number; down: number }>;
   seen: Map<Proto, number>;
   timer?: ReturnType<typeof setInterval>;
   probeTimer?: ReturnType<typeof setInterval>;
@@ -40,19 +45,27 @@ interface Store {
   fastRunning: boolean;
   lastStats: number;
   lastFlush: number;
+  lastOutFlush: number;
+  lastFastAt: number;
 }
 const g = globalThis as typeof globalThis & { __winnetMon?: Store };
 const S: Store = (g.__winnetMon ??= {
   states: new Map(),
   live: new Map(),
   pending: new Map(),
+  outPending: new Map(),
   seen: new Map(),
   running: false,
   fastRunning: false,
   lastStats: 0,
   lastFlush: 0,
+  lastOutFlush: 0,
+  lastFastAt: 0,
 });
 S.seen ??= new Map();
+S.outPending ??= new Map();
+S.lastOutFlush ??= 0;
+S.lastFastAt ??= 0;
 
 /**
  * تست واقعی سرتاسری با Real Delay: ایران ← پورتال ← CDN ← بریج ← اینترنت.
@@ -160,11 +173,19 @@ export async function collectLive(role: "iran" | "kharej") {
       }
     } else {
       const parsed = parseBridgeOut(id);
-      if (!parsed) continue;
-      const isUp = m[3] !== "uplink";
-      const field = isUp ? "up" : "down";
-      add(`proto:${parsed.proto}`, field, val);
-      if (parsed.bid) add(`bridge:${parsed.bid}`, field, val);
+      if (parsed) {
+        const isUp = m[3] !== "uplink";
+        const field = isUp ? "up" : "down";
+        add(`proto:${parsed.proto}`, field, val);
+        if (parsed.bid) add(`bridge:${parsed.bid}`, field, val);
+      } else if (role === "kharej" && isOutboundTrafficTag(id)) {
+        // آمار outbound از دید کاربر برعکس است: uplink هسته یعنی دانلود کاربر.
+        const field = m[3] !== "uplink" ? "up" : "down";
+        add(`out:${id}`, field, val);
+        const p = S.outPending.get(id) ?? { up: 0, down: 0 };
+        p[field] += val;
+        S.outPending.set(id, p);
+      }
     }
   }
 
@@ -185,6 +206,13 @@ export async function collectLive(role: "iran" | "kharej") {
     const batch = [...S.pending];
     S.pending.clear();
     for (const [id, p] of batch) if (p.up || p.down) await addTraffic(id, p.up, p.down).catch(() => {});
+  }
+
+  if (S.outPending.size && now - S.lastOutFlush > OUT_FLUSH_MS) {
+    S.lastOutFlush = now;
+    const batch = [...S.outPending];
+    S.outPending.clear();
+    await addOutTrafficBatch(batch.map(([tag, p]) => ({ tag, ...p }))).catch(() => {});
   }
 
   const dt = S.lastStats ? (now - S.lastStats) / 1000 : 0;
@@ -219,6 +247,10 @@ async function fastTick() {
   S.fastRunning = true;
   try {
     const cfg = await getConfig();
+    const now = Date.now();
+    // روی بریج (خارج) هر تیک، Xray/api را صدا نزن؛ آمار زنده با فاصله‌ی بیشتر کافی است.
+    if (cfg.role === "kharej" && now - S.lastFastAt < BRIDGE_STATS_MS) return;
+    S.lastFastAt = now;
     if (await serviceActive()) {
       await collectLive(cfg.role);
       if (cfg.role === "iran") {
@@ -262,9 +294,17 @@ export function getStates(): Record<string, NodeState> {
 }
 
 export function getLive(n = 60): Record<string, LiveView> {
-  return Object.fromEntries(
-    Array.from(S.live, ([k, e]) => [k, { up: e.up.slice(-n), down: e.down.slice(-n), cur: e.cur }]),
-  );
+  const out: Record<string, LiveView> = {};
+  for (const [k, e] of S.live) {
+    if (k.startsWith("out:")) continue;
+    out[k] = { up: e.up.slice(-n), down: e.down.slice(-n), cur: e.cur };
+  }
+  return out;
+}
+
+/** نرخ لحظه‌ای یک اوتباند مشخص برای کارت‌های صفحه‌ی اوتباندها. */
+export function getOutboundRate(tag: string): { up: number; down: number } {
+  return S.live.get(`out:${tag}`)?.cur ?? { up: 0, down: 0 };
 }
 
 export async function probeNow(nodeId?: string) {

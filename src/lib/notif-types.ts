@@ -36,6 +36,55 @@ export const DEF_NOTIF: NotifPrefs = {
   telegram: { suggest: true, connectivity: true, cleanip: true, system: true },
 };
 
+/** سکوت شبانه‌ی تلگرام: در این بازه فقط اعلان‌های غیرحیاتی جمع می‌شوند. */
+export interface NotifPolicy {
+  quietEnabled: boolean;
+  /** ساعت محلی شروع (0 تا 23)، شامل خود ساعت. */
+  quietStart: number;
+  /** ساعت محلی پایان (0 تا 23)، بدون شامل خود ساعت. */
+  quietEnd: number;
+}
+
+export const DEF_NOTIF_POLICY: NotifPolicy = { quietEnabled: false, quietStart: 23, quietEnd: 7 };
+
+function notifHour(v: unknown, fallback: number): number {
+  if (v === undefined || v === null || v === "") return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(0, Math.min(23, Math.round(n))) : fallback;
+}
+
+export function normalizeNotifPolicy(raw: unknown): NotifPolicy {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  return {
+    quietEnabled: r.quietEnabled === true,
+    quietStart: notifHour(r.quietStart, DEF_NOTIF_POLICY.quietStart),
+    quietEnd: notifHour(r.quietEnd, DEF_NOTIF_POLICY.quietEnd),
+  };
+}
+
+/** آیا ساعت محلی داخل بازه‌ی سکوت است؟ شروع=پایان یعنی سکوت غیرفعال. */
+export function isQuietHour(hour: number, policy: NotifPolicy): boolean {
+  if (!policy.quietEnabled || policy.quietStart === policy.quietEnd) return false;
+  const h = Math.floor((((Number.isFinite(hour) ? hour : 0) % 24) + 24) % 24);
+  return policy.quietStart < policy.quietEnd
+    ? h >= policy.quietStart && h < policy.quietEnd
+    : h >= policy.quietStart || h < policy.quietEnd;
+}
+
+/** قطع/برگشت اتصال و خطاهای error در سکوت شبانه هم فوراً می‌روند. */
+export function notifBypassesQuiet(category: NotifKey, level: string): boolean {
+  return category === "connectivity" || level === "error";
+}
+
+/** متن نمونه‌ی «تست این دسته»؛ برای تست واقعی مسیر پنل و تلگرام. */
+export const NOTIF_SAMPLE: Record<NotifKey, string> = {
+  suggest: "پیام آزمایشی — پیشنهاد سوئیچ پروتکل و CDN. این پیشنهاد فقط نمونه است.",
+  connectivity: "پیام آزمایشی — قطع و برگشت اتصال CDN و پروتکل. این رخداد فقط نمونه است.",
+  cleanip: "پیام آزمایشی — سوئیچ آی‌پی تمیز و خطای مانیتور. این رخداد فقط نمونه است.",
+  system: "پیام آزمایشی — خطا یا هشدار سیستمی و پنل. این رخداد فقط نمونه است.",
+  info: "پیام آزمایشی — رویداد اطلاعاتی؛ این دسته فقط در پنل نمایش داده می‌شود.",
+};
+
 export function normalizeNotif(raw: unknown): NotifPrefs {
   const r = (raw && typeof raw === "object" ? raw : {}) as { panel?: Record<string, unknown>; telegram?: Record<string, unknown> };
   const panel = { ...DEF_NOTIF.panel };

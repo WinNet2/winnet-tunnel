@@ -87,6 +87,12 @@ export async function tick() {
     } catch {
       /* next tick */
     }
+    try {
+      const { flushTelegramDigest } = await import("./telegram");
+      await flushTelegramDigest();
+    } catch {
+      /* next tick */
+    }
   } catch {
     /* next tick */
   } finally {

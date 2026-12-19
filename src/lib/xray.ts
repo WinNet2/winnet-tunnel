@@ -27,7 +27,7 @@ type J = Record<string, unknown>;
 
 /** ثابت‌های probe بالانسر؛ عمداً اینجا تعریف شده‌اند تا xray.ts به balancer.ts (و در نتیجه db) وابسته نباشد. */
 const BAL_PROBE_URL = "https://www.gstatic.com/generate_204";
-const BAL_PROBE_INTERVAL = "15s";
+const BAL_PROBE_INTERVAL = "30s";
 /** پیشوند ثابتِ outboundهای خروجی برای observatory تا این بخش از کانفیگ هرگز تغییر نکند. */
 const OBS_PREFIX = ["exit"];
 

@@ -3,7 +3,7 @@ import type { ExitRow } from "./proxies";
 import { DEFAULT_OUT_TAG, STRATEGIES, exitOutTag, type Strategy } from "./routing";
 
 export const BAL_PROBE_URL = "https://www.gstatic.com/generate_204";
-export const BAL_PROBE_INTERVAL = "15s";
+export const BAL_PROBE_INTERVAL = "30s";
 
 /**
  * انتخاب‌گر ثابت observatory: پیشوند outboundهای خروجی.

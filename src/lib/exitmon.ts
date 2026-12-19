@@ -19,7 +19,9 @@ import {
 
 const FAIL_TO_DOWN = 3;
 const OK_TO_UP = 3;
-const INTERVAL = 15_000;
+const INTERVAL = 60_000;
+/** حداکثر تعداد خروجی که هم‌زمان تست می‌شوند تا پایش دوره‌ای فشار ناگهانی نیاورد. */
+const PROBE_CONCURRENCY = 4;
 const API = `--server=127.0.0.1:${STATS_API_PORT}`;
 /** اگر عضو فعلی تا این مقدار (ms) از بهترین کندتر نباشد، انتخاب فعلی حفظ می‌شود تا نوسان نداشته باشد. */
 const PING_STICKY_MS = 10;
@@ -266,7 +268,17 @@ export async function exitTick() {
 
     const rows = await listExits();
     const live = rows.filter((r) => r.enabled);
-    const results = await Promise.all(live.map(async (r) => ({ r, p: await realDelay(r.socksPort) })));
+    const results: { r: ExitRow; p: Awaited<ReturnType<typeof realDelay>> }[] = [];
+    let next = 0;
+    const worker = async () => {
+      for (;;) {
+        const i = next++;
+        if (i >= live.length) return;
+        const r = live[i];
+        results.push({ r, p: await realDelay(r.socksPort) });
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(PROBE_CONCURRENCY, live.length) }, worker));
 
     for (const { r, p } of results) {
       const prev = getHealth(r.id);

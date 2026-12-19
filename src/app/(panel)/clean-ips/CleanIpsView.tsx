@@ -54,7 +54,7 @@ export default function CleanIpsView() {
         void load();
         const refresh = () => void load(true);
         const off = onCleanIpsChanged(refresh);
-        const t = setInterval(refresh, 15000);
+        const t = setInterval(() => { if (!document.hidden) refresh(); }, 20000);
         return () => {
             off();
             clearInterval(t);

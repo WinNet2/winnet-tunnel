@@ -294,15 +294,16 @@ export async function deleteExit(id: string, silent = false): Promise<ExitResult
 export async function exitStatuses(): Promise<ExitStatus[]> {
   const rows = await listExits();
   if (!isLive()) return rows.map((r) => ({ id: r.id, active: false, listening: false }));
-  const ls = await listeners();
-  return Promise.all(
-    rows.map(async (r) => {
-      const a = await sh(`systemctl is-active ${unitOf(r)}`);
-      return {
-        id: r.id,
-        active: a.stdout.trim() === "active",
-        listening: ls.some((l) => l.port === r.socksPort),
-      };
-    }),
-  );
+  if (!rows.length) return [];
+  // یک فرمان systemctl برای همه‌ی خروجی‌ها، به‌جای یک پروسه‌ی جدا برای هر خروجی.
+  const [a, ls] = await Promise.all([
+    sh(`systemctl is-active ${rows.map(unitOf).join(" ")}`),
+    listeners(),
+  ]);
+  const states = a.stdout.trim().split(/\r?\n/);
+  return rows.map((r, i) => ({
+    id: r.id,
+    active: states[i] === "active",
+    listening: ls.some((l) => l.port === r.socksPort),
+  }));
 }

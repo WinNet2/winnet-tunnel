@@ -95,6 +95,13 @@ export const traffic = pgTable("wn_traffic", {
   down: bigint("down", { mode: "number" }).notNull().default(0),
 });
 
+/** تجمع ترافیک عبوری هر اوتباند (Direct، خروجی‌ها، بالانسرها و WARP) روی بریج. */
+export const outTraffic = pgTable("wn_out_traffic", {
+  tag: text("tag").primaryKey(),
+  up: bigint("up", { mode: "number" }).notNull().default(0),
+  down: bigint("down", { mode: "number" }).notNull().default(0),
+});
+
 /** آی‌پی‌های تمیز کشف‌شده توسط اسکنر Cloudflare؛ یک ردیف برای هر (cdn, proto, ip). */
 export const cleanIps = pgTable(
   "wn_clean_ips",

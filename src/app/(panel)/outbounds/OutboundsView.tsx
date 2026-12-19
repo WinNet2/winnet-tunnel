@@ -4,7 +4,7 @@ import { runtimeT } from "@/lib/i18n-runtime";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getOutboundsAction, type OutboundsData } from "@/app/routing-actions";
 import { pingExitsAction, type PingRow } from "@/app/exit-actions";
-import { Empty, Icon, PageHeader, Spinner, useUI } from "@/components/ui";
+import { Empty, Icon, PageHeader, Spinner, fmtBytes, useUI } from "@/components/ui";
 import Pager, { SlidePage } from "@/components/Pager";
 import type { PingMode } from "@/lib/routing";
 import WarpMasqueModal from "./WarpMasqueModal";
@@ -40,7 +40,7 @@ export default function OutboundsView() {
         });
     }, [rows]);
     const load = useCallback(async () => {
-        if (inFlight.current)
+        if (inFlight.current || document.hidden)
             return;
         inFlight.current = true;
         try {
@@ -55,7 +55,12 @@ export default function OutboundsView() {
     useEffect(() => {
         void load();
         const t = setInterval(load, 15000);
-        return () => clearInterval(t);
+        const vis = () => { if (!document.hidden) void load(); };
+        document.addEventListener("visibilitychange", vis);
+        return () => {
+            clearInterval(t);
+            document.removeEventListener("visibilitychange", vis);
+        };
     }, [load]);
     async function ping() {
         setBusy(true);
@@ -112,7 +117,14 @@ export default function OutboundsView() {
                       <span className={`badge shrink-0 text-[0.7rem] ${o.enabled ? "badge-ok" : "badge-mute"}`}>{o.enabled ? i18nT("\u0641\u0639\u0627\u0644") : i18nT("\u062E\u0627\u0645\u0648\u0634")}</span>
                     </div>
                     <span className="ltr truncate text-[0.7rem] text-slate-500" dir="ltr">{o.tag}</span>
-                    <span className="ltr truncate text-[0.7rem] text-slate-400" dir="ltr">{runtimeT(o.detail)}</span>
+                    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1" dir="ltr">
+                      <span className="min-w-0 flex-1 basis-[7rem] truncate text-[0.7rem] text-slate-400" dir="ltr">{runtimeT(o.detail)}</span>
+                      <span className="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-x-2 gap-y-0.5 whitespace-nowrap text-[0.68rem] tabular-nums text-slate-300" dir="ltr"
+                        title={`${i18nT("ترافیک عبوری از این اوتباند")} — ↑ ${fmtBytes(o.traffic.up)} · ↓ ${fmtBytes(o.traffic.down)} · ${i18nT("سرعت زنده:")} ↑ ${fmtBytes(o.traffic.rateUp)}/s · ↓ ${fmtBytes(o.traffic.rateDown)}/s${o.traffic.aggregated ? ` · ${i18nT("جمع ترافیک اعضای بالانسر")}` : ""}`}>
+                        <span className="text-cyan-200">↑ {fmtBytes(o.traffic.up)}</span>
+                        <span className="text-emerald-200">↓ {fmtBytes(o.traffic.down)}</span>
+                      </span>
+                    </div>
                   </div>))}
               </div>
             </SlidePage>

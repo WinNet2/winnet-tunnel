@@ -20,6 +20,7 @@ export function ensureSchema(): Promise<void> {
         create table if not exists wn_events (id serial primary key, level text not null default 'info', scope text not null default 'system', message text not null, created_at timestamp not null default now());
         create table if not exists wn_probes (id serial primary key, node_id text not null, ok boolean not null, latency_ms integer, exit_ip text, created_at timestamp not null default now());
         create table if not exists wn_traffic (node_id text primary key, up bigint not null default 0, down bigint not null default 0);
+        create table if not exists wn_out_traffic (tag text primary key, up bigint not null default 0, down bigint not null default 0);
         create table if not exists wn_clean_ips (ip text not null, cdn text not null, proto text not null, latency_ms integer, code integer, ok_at timestamp not null default now(), primary key (cdn, proto, ip));
         create table if not exists wn_sessions (id text primary key, admin_id integer not null, ip text not null default '', user_agent text not null default '', created_at timestamp not null default now(), last_seen_at timestamp not null default now(), expires_at timestamp not null);
         alter table wn_admins add column if not exists totp_secret text not null default '';
@@ -188,6 +189,29 @@ export async function trafficTotals(): Promise<Record<string, { up: number; down
   await ensureSchema();
   const r = await db.select().from(traffic);
   return Object.fromEntries(r.map((t) => [t.nodeId, { up: t.up, down: t.down }]));
+}
+
+/** افزودن دسته‌ای مصرف اوتباندها؛ statsquery هر چند ثانیه یک بار مقادیر reset را می‌دهد. */
+export async function addOutTrafficBatch(items: { tag: string; up: number; down: number }[]): Promise<void> {
+  if (!items.length) return;
+  await ensureSchema();
+  const tags = items.map((x) => x.tag);
+  const up = items.map((x) => Math.max(0, Math.round(x.up)));
+  const down = items.map((x) => Math.max(0, Math.round(x.down)));
+  await pool.query(
+    `insert into wn_out_traffic (tag, up, down)
+     select * from unnest($1::text[], $2::bigint[], $3::bigint[])
+     on conflict (tag) do update
+     set up = wn_out_traffic.up + excluded.up,
+         down = wn_out_traffic.down + excluded.down`,
+    [tags, up, down],
+  );
+}
+
+export async function outTrafficTotals(): Promise<Record<string, { up: number; down: number }>> {
+  await ensureSchema();
+  const r = await pool.query<{ tag: string; up: string | number; down: string | number }>("select tag, up, down from wn_out_traffic");
+  return Object.fromEntries(r.rows.map((x) => [x.tag, { up: Number(x.up) || 0, down: Number(x.down) || 0 }]));
 }
 
 // ───── بریج‌ها (چندبریجی) ─────

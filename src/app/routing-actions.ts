@@ -4,11 +4,12 @@ import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { assertAdmin } from "@/lib/auth";
 import { applyConfig, type Msg } from "@/lib/apply";
-import { getConfig, listBridges } from "@/lib/store";
+import { getConfig, listBridges, outTrafficTotals } from "@/lib/store";
+import { getOutboundRate } from "@/lib/monitor";
 import { getRouting, saveRouting } from "@/lib/routing-store";
 import { listExits, type ExitRow } from "@/lib/proxies";
 import { loadBal, normalizeBalancers, xrayBalancers, balTag } from "@/lib/balancer";
-import { DIRECT_VALUE, STRATEGY_LABEL, WARP_MASQUE_TAG, WARP_MASQUE_VALUE, exitValue, type RoutingRule } from "@/lib/routing";
+import { DIRECT_VALUE, STRATEGY_LABEL, WARP_MASQUE_TAG, WARP_MASQUE_VALUE, exitOutTag, exitValue, type RoutingRule } from "@/lib/routing";
 import { getWarpMasqueState } from "@/lib/warp";
 import { bridgeTag, bridgeProviders, bridgeProtos } from "@/lib/xray";
 import { CDNS } from "@/lib/types";
@@ -31,7 +32,22 @@ export interface RoutingData {
 
 export interface OutboundsData {
   role: "iran" | "kharej";
-  bridgeOutbounds: { tag: string; label: string; detail: string; enabled: boolean }[];
+  bridgeOutbounds: {
+    tag: string;
+    label: string;
+    detail: string;
+    enabled: boolean;
+    traffic: OutboundTraffic;
+  }[];
+}
+
+export interface OutboundTraffic {
+  up: number;
+  down: number;
+  rateUp: number;
+  rateDown: number;
+  /** برای بالانسرها: جمع ترافیک اعضا (ترافیک مشترک ممکن است در دو بالانسر شمرده شود). */
+  aggregated?: boolean;
 }
 
 const kindLabel = (e: ExitRow) => `${e.kind === "tor" ? "Tor" : "Psiphon"} · ${e.name}${e.region ? ` (${e.region})` : ""}`;
@@ -156,27 +172,44 @@ export async function getOutboundsAction(): Promise<Res<OutboundsData>> {
   await assertAdmin();
   const cfg = await getConfig();
   if (cfg.role !== "kharej") return { ok: true, data: { role: cfg.role, bridgeOutbounds: [] } };
-  const st = await balancerState();
-  const warp = await getWarpMasqueState();
+  const [st, warp, totals] = await Promise.all([balancerState(), getWarpMasqueState(), outTrafficTotals()]);
+  const exactTraffic = (tag: string): OutboundTraffic => {
+    const t = totals[tag] ?? { up: 0, down: 0 };
+    const rate = getOutboundRate(tag);
+    return { up: t.up, down: t.down, rateUp: rate.up, rateDown: rate.down };
+  };
+  const memberTraffic = (ids: string[]): OutboundTraffic => {
+    const out: OutboundTraffic = { up: 0, down: 0, rateUp: 0, rateDown: 0, aggregated: true };
+    for (const id of ids) {
+      const t = exactTraffic(exitOutTag(id));
+      out.up += t.up;
+      out.down += t.down;
+      out.rateUp += t.rateUp;
+      out.rateDown += t.rateDown;
+    }
+    return out;
+  };
   return {
     ok: true,
     data: {
       role: cfg.role,
       bridgeOutbounds: [
-        { tag: "exit", label: "Direct", detail: "خروجی مستقیم همین سرور", enabled: true },
+        { tag: "exit", label: "Direct", detail: "خروجی مستقیم همین سرور", enabled: true, traffic: exactTraffic("exit") },
         ...st.exits.map((e) => ({
           tag: `exit-${e.id}`,
           label: kindLabel(e),
           detail: `SOCKS 127.0.0.1:${e.socksPort}`,
           enabled: e.enabled,
+          traffic: exactTraffic(exitOutTag(e.id)),
         })),
         ...st.bals.map((b) => ({
           tag: balTag(b.id),
           label: `بالانسر · ${b.name}`,
           detail: `${STRATEGY_LABEL[b.strategy]}${b.fallback ? " · با فالبک" : ""}`,
           enabled: st.usable.has(balTag(b.id)),
+          traffic: memberTraffic(b.members),
         })),
-        ...(warp.outbound ? [{ tag: WARP_MASQUE_TAG, label: "WARP over MASQUE", detail: "Cloudflare WARP · MASQUE (HTTP/3)", enabled: true }] : []),
+        ...(warp.outbound ? [{ tag: WARP_MASQUE_TAG, label: "WARP over MASQUE", detail: "Cloudflare WARP · MASQUE (HTTP/3)", enabled: true, traffic: exactTraffic(WARP_MASQUE_TAG) }] : []),
       ],
     },
   };

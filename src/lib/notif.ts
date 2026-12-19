@@ -1,8 +1,10 @@
 import { getSetting, setSetting } from "./store";
-import { normalizeNotif, type NotifKey, type NotifPrefs } from "./notif-types";
+import { DEF_TIMEZONE, zoneParts } from "./maintenance-types";
+import { isQuietHour, normalizeNotif, normalizeNotifPolicy, type NotifKey, type NotifPolicy, type NotifPrefs } from "./notif-types";
 
 const PREFS_KEY = "notif";
 const SENT_KEY = "notifSent";
+const POLICY_KEY = "notifPolicy";
 
 /** حداقل فاصله بین دو اعلان یکسان (پنل و تلگرام) */
 export const SUGGEST_COOLDOWN_MS = 30 * 60_000;
@@ -15,6 +17,28 @@ export async function saveNotif(v: unknown): Promise<NotifPrefs> {
   const n = normalizeNotif(v);
   await setSetting(PREFS_KEY, n);
   return n;
+}
+
+export async function getNotifPolicy(): Promise<NotifPolicy> {
+  return normalizeNotifPolicy(await getSetting<unknown>(POLICY_KEY, {}));
+}
+
+export async function saveNotifPolicy(v: unknown): Promise<NotifPolicy> {
+  const p = normalizeNotifPolicy(v);
+  await setSetting(POLICY_KEY, p);
+  return p;
+}
+
+/** آیا الان در بازه‌ی سکوت تلگرام هستیم؟ منطقه‌ی زمانی همان تنظیم منطقه‌ی زمانی پنل است. */
+export async function isTelegramQuiet(now = new Date()): Promise<boolean> {
+  const p = await getNotifPolicy();
+  if (!p.quietEnabled) return false;
+  try {
+    const tz = (await getSetting<{ tz?: string }>("timezone", {})).tz || DEF_TIMEZONE.tz;
+    return isQuietHour(zoneParts(now, tz).hour, p);
+  } catch {
+    return false;
+  }
 }
 
 /** آیا این نوع نوتیفیکیشن در پنل فعال است؟ */

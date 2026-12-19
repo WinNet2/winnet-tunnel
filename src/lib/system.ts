@@ -1,5 +1,6 @@
 import { exec } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 
 export const DIR = process.env.WINNET_DIR || "/etc/winnet-tunnel";
 export const XRAY_BIN = process.env.XRAY_BIN || "/usr/local/bin/xray";
@@ -35,23 +36,30 @@ export async function serviceActive(): Promise<boolean> {
 
 export async function serviceInfo() {
   if (!isLive()) return { live: false, active: false, pid: 0, uptime: "", version: "", startedAt: 0 };
-  const [a, p, v, u] = await Promise.all([
-    sh(`systemctl is-active ${SERVICE}`),
-    sh(`systemctl show -p MainPID --value ${SERVICE}`),
+  // یک systemctl show به‌جای سه فرمان جدا (این تابع در داشبورد مرتب صدا زده می‌شود).
+  const [show, v] = await Promise.all([
+    sh(`systemctl show -p ActiveState -p MainPID -p ActiveEnterTimestamp -p ActiveEnterTimestampMonotonic ${SERVICE}`),
     sh(`${XRAY_BIN} version | head -1`),
-    sh(`systemctl show -p ActiveEnterTimestamp --value ${SERVICE}`),
   ]);
-  const uptime = u.stdout.trim();
-  let startedAt = 0;
-  if (uptime) {
+  const kv: Record<string, string> = {};
+  for (const line of show.stdout.split(/\r?\n/)) {
+    const i = line.indexOf("=");
+    if (i > 0) kv[line.slice(0, i)] = line.slice(i + 1).trim();
+  }
+  const uptime = kv.ActiveEnterTimestamp ?? "";
+  const monoUs = Number(kv.ActiveEnterTimestampMonotonic) || 0;
+  const ageSec = os.uptime() - monoUs / 1_000_000;
+  let startedAt = monoUs > 0 && ageSec > 0 ? Date.now() - ageSec * 1000 : 0;
+  if (!startedAt && uptime) {
+    // fallback برای systemdهای قدیمی که monotonic timestamp ندارند
     const t = await sh(`date -d '${uptime}' +%s`);
     const sec = Number(t.stdout.trim());
     startedAt = sec > 0 ? sec * 1000 : 0;
   }
   return {
     live: true,
-    active: a.stdout.trim() === "active",
-    pid: Number(p.stdout.trim()) || 0,
+    active: kv.ActiveState === "active",
+    pid: Number(kv.MainPID) || 0,
     uptime,
     version: v.stdout.trim().split(" ").slice(0, 2).join(" "),
     startedAt,

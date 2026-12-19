@@ -28,7 +28,7 @@ export default function BridgeMonitors() {
     }, []);
     useEffect(() => {
         void load();
-        const t = setInterval(() => { if (!document.hidden) void load(); }, 4000);
+        const t = setInterval(() => { if (!document.hidden) void load(); }, 6000);
         const vis = () => { if (!document.hidden) void load(); };
         document.addEventListener("visibilitychange", vis);
         return () => {

@@ -67,7 +67,7 @@ export default function CleanIpPicker({ b, onData }: {
         // eslint-disable-next-line react-hooks/set-state-in-effect
         void load();
         const off = onCleanIpsChanged(() => void load());
-        const t = setInterval(() => { if (!document.hidden) void load(); }, 3000);
+        const t = setInterval(() => { if (!document.hidden) void load(); }, 5000);
         const vis = () => { if (!document.hidden) void load(); };
         document.addEventListener("visibilitychange", vis);
         return () => {

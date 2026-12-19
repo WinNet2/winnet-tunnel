@@ -4,9 +4,9 @@ import { assertAdmin } from "@/lib/auth";
 import { encryptSecret } from "@/lib/secrets";
 import { deleteBackup, getRestoreJob, isBackupFileName, listBackups, runBackup, startRestoreJob, type RestoreJob } from "@/lib/backup";
 import { getBackupCfg, getRetentionCfg, getSched, getTg, saveBackupCfg, saveRetentionCfg, saveTg } from "@/lib/maintenance";
-import { resolvePrivateAdminChat, sendTest } from "@/lib/telegram";
-import { getNotif, saveNotif } from "@/lib/notif";
-import type { NotifPrefs } from "@/lib/notif-types";
+import { resolvePrivateAdminChat, sendCategoryTest, sendTest } from "@/lib/telegram";
+import { getNotif, getNotifPolicy, saveNotif, saveNotifPolicy } from "@/lib/notif";
+import { NOTIF_TG_KEYS, type NotifPolicy, type NotifPrefs, type NotifTgKey } from "@/lib/notif-types";
 import { getTimezone, runLogCleanup } from "@/lib/scheduler";
 import { addEvent, setSetting } from "@/lib/store";
 import {
@@ -26,13 +26,14 @@ const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e)).slic
 
 export async function getMaintenanceAction(): Promise<Res<MaintData>> {
   await assertAdmin();
-  const [tg, backup, retention, sched, timezone, notif] = await Promise.all([
+  const [tg, backup, retention, sched, timezone, notif, notifPolicy] = await Promise.all([
     getTg(),
     getBackupCfg(),
     getRetentionCfg(),
     getSched(),
     getTimezone(),
     getNotif(),
+    getNotifPolicy(),
   ]);
   return {
     ok: true,
@@ -44,6 +45,7 @@ export async function getMaintenanceAction(): Promise<Res<MaintData>> {
       sched,
       timezone,
       notif,
+      notifPolicy,
     },
   };
 }
@@ -53,6 +55,20 @@ export async function saveNotifAction(input: NotifPrefs): Promise<Res> {
   await saveNotif(input);
   await addEvent("info", "system", "تنظیمات نوع اعلان‌ها ذخیره شد");
   return { ok: true };
+}
+
+export async function saveNotifPolicyAction(input: NotifPolicy): Promise<Res> {
+  await assertAdmin();
+  await saveNotifPolicy(input);
+  await addEvent("info", "system", "تنظیمات سکوت شبانه تلگرام ذخیره شد");
+  return { ok: true };
+}
+
+export async function testNotifCategoryAction(category: NotifTgKey): Promise<Res> {
+  await assertAdmin();
+  if (!(NOTIF_TG_KEYS as readonly string[]).includes(category)) return fail("دسته‌ی اعلان معتبر نیست.");
+  const r = await sendCategoryTest(category);
+  return r.ok ? { ok: true } : fail(r.desc || "ارسال پیام آزمایشی ناموفق بود.");
 }
 
 export async function saveTimezoneAction(tz: string): Promise<Res> {

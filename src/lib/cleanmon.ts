@@ -1,4 +1,4 @@
-import { addEvent, deleteSetting, getBridge, getSetting, listBridges, setSetting, type BridgeRow } from "./store";
+import { addEvent, deleteSetting, getBridge, getConfig, getSetting, listBridges, setSetting, type BridgeRow } from "./store";
 import {
   deleteCleanIpRows,
   getBridgeCleanState,
@@ -102,6 +102,8 @@ interface CdnRuntime {
   state: CleanIpHealth | null;
   pending: { ip: string; rounds: number } | null;
   lastSwitch: number;
+  /** آخرین باری که کاندیدهای «بهتر» این CDN واقعاً تست شدند. */
+  lastCandidateAt: number;
 }
 
 interface BridgeCleanRt {
@@ -111,7 +113,7 @@ interface BridgeCleanRt {
 }
 
 function emptyCdnRuntime(): CdnRuntime {
-  return { state: null, pending: null, lastSwitch: 0 };
+  return { state: null, pending: null, lastSwitch: 0, lastCandidateAt: 0 };
 }
 
 function emptyBridgeRt(): BridgeCleanRt {
@@ -129,7 +131,9 @@ const g = globalThis as typeof globalThis & {
 };
 const RT: Map<string, BridgeCleanRt> = (g.__winnetCleanRt ??= new Map());
 
-const TICK_MS = 30_000;
+const TICK_MS = 60_000;
+/** وقتی IP فعال سالم است، کاندیدهای سریع‌تر را حداکثر هر ۳ دقیقه دوباره تست کن (نه هر تیک). */
+const CANDIDATE_SCAN_MS = 3 * 60_000;
 const DOWN_FAILS = 2;
 const HIGH_STREAK = 3;
 
@@ -165,6 +169,8 @@ export async function saveCleanSettings(bid: string, patch: unknown): Promise<Cl
   const p = patch && typeof patch === "object" ? (patch as Record<string, unknown>) : {};
   const next = normalizeCleanSettings({ ...cur, ...p });
   await setSetting(SETTINGS_KEY(bid), next);
+  const rt = RT.get(bid);
+  if (rt) for (const c of CDNS) rt.cdns[c].lastCandidateAt = 0;
   return next;
 }
 
@@ -468,11 +474,15 @@ async function chooseCandidate(
 
 // ───── مانیتور مستقل هر CDN ─────
 
-async function tickCdn(b: BridgeRow, rt: BridgeCleanRt, cdn: Cdn): Promise<void> {
+interface TickContext {
+  settings: CleanSettings;
+  state: BridgeCleanState;
+  maxPing: number;
+}
+
+async function tickCdn(b: BridgeRow, rt: BridgeCleanRt, cdn: Cdn, ctx: TickContext): Promise<void> {
   const crt = rt.cdns[cdn];
-  const settings = await getCleanSettings(b.id);
-  const state: BridgeCleanState = await getBridgeCleanState(b.id);
-  const maxPing = await getCleanMaxPing();
+  const { settings, state, maxPing } = ctx;
   const prov = b.cdn.providers[cdn];
   const routes = routesForCdn(b, cdn);
   const required = routes.filter((x) => x.required);
@@ -530,9 +540,9 @@ async function tickCdn(b: BridgeRow, rt: BridgeCleanRt, cdn: Cdn): Promise<void>
     return;
   }
 
-  // تست همه‌ی مسیرهای قابل‌تست این CDN (سه پروتکل) روی IP فعال همین CDN.
+  // فقط پروتکل‌های روشن همین CDN را تست کن؛ تست پروتکل خاموش فقط مصرف منابع است.
   const routeResults = await Promise.all(
-    routes.map(async (route): Promise<CleanRouteHealth> => {
+    routes.filter((route) => route.required).map(async (route): Promise<CleanRouteHealth> => {
       const res = await probeRoute(b, route, activeIp);
       return {
         cdn,
@@ -544,6 +554,9 @@ async function tickCdn(b: BridgeRow, rt: BridgeCleanRt, cdn: Cdn): Promise<void>
       };
     }),
   );
+  for (const route of routes) {
+    if (!route.required) routeResults.push({ cdn, proto: route.proto, ok: null, latencyMs: null, code: 0, note: "پروتکل خاموش" });
+  }
   const reqResults = routeResults.filter((r) => required.some((q) => q.proto === r.proto));
   const okAll = reqResults.length > 0 && reqResults.every((x) => x.ok === true && x.latencyMs !== null);
   const maxRouteMs = okAll ? Math.max(0, ...reqResults.map((x) => x.latencyMs ?? 0)) : null;
@@ -597,6 +610,18 @@ async function tickCdn(b: BridgeRow, rt: BridgeCleanRt, cdn: Cdn): Promise<void>
     st.pendingRounds = undefined;
     return;
   }
+
+  // IP سالم است و زمان سوئیچ نیست: تست کاندیدهای اضافه هر ۳ دقیقه کافی است.
+  // در قطعی/تأخیر بالا بدون این محدودیت ادامه می‌دهیم تا سوئیچ فوری انجام شود.
+  const healthPressure = dead || highStreak;
+  if (!healthPressure && Date.now() - crt.lastCandidateAt < CANDIDATE_SCAN_MS) {
+    if (crt.pending) {
+      st.pendingIp = crt.pending.ip;
+      st.pendingRounds = crt.pending.rounds;
+    }
+    return;
+  }
+  crt.lastCandidateAt = Date.now();
 
   const best = await chooseCandidate(b, rt, cdn, routes, settings, activeIp, maxPing);
   if (!best) {
@@ -654,7 +679,12 @@ async function tickBridge(b: BridgeRow, only?: Cdn[]): Promise<void> {
       if (st && !st.lastSwitchAt) st.lastSwitchAt = rt.cdns[c].lastSwitch;
     }
     const targets = only?.length ? only : CDNS;
-    for (const c of targets) await tickCdn(b, rt, c).catch(() => undefined);
+    const ctx: TickContext = {
+      settings: await getCleanSettings(b.id),
+      state: await getBridgeCleanState(b.id),
+      maxPing: await getCleanMaxPing(),
+    };
+    for (const c of targets) await tickCdn(b, rt, c, ctx).catch(() => undefined);
   } finally {
     rt.busy = false;
     if (rt.again) {
@@ -668,6 +698,9 @@ export async function cleanTick(): Promise<void> {
   if (g.__winnetCleanMonRun) return;
   g.__winnetCleanMonRun = true;
   try {
+    const cfg = await getConfig();
+    // مانیتور و سوئیچ آی‌پی تمیز فقط وظیفه‌ی سرور خارج (بریج) است؛ روی پورتال کاری نکن.
+    if (cfg.role !== "kharej") return;
     const rows = await listBridges();
     const alive = new Set(rows.map((x) => x.id));
     for (const k of [...RT.keys()]) if (!alive.has(k)) RT.delete(k);
@@ -740,6 +773,7 @@ export async function handleCdnSelectionChanged(bid: string, cdns?: Cdn[]): Prom
       }
     }
     crt.pending = null;
+    crt.lastCandidateAt = 0;
     crt.state = {
       cdn,
       ip,

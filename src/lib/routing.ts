@@ -13,6 +13,11 @@ export const WARP_MASQUE_VALUE = "warp-masque";
 export const exitValue = (id: string) => `exit:${id}`;
 export const exitOutTag = (id: string) => `exit-${id}`;
 
+/** تگ‌های اوتباندی که آمار عبور واقعی‌شان در Xray ثبت می‌شود. */
+export function isOutboundTrafficTag(tag: string): boolean {
+  return tag === DEFAULT_OUT_TAG || tag === ACTIVE_OUT_TAG || tag === WARP_MASQUE_TAG || tag.startsWith("exit-");
+}
+
 export const PING_MODES = ["tcp", "http", "real"] as const;
 export type PingMode = (typeof PING_MODES)[number];
 export const PING_LABEL: Record<PingMode, string> = {

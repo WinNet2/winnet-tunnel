@@ -66,6 +66,7 @@ import {
   reportsFor,
   saveReportTarget,
   setCdnAutoUpdate,
+  type BridgeReportView,
 } from "@/lib/bridgereport";
 
 type Res<T = undefined> = { ok: boolean; error?: string; data?: T; msgs?: Msg[]; note?: string };
@@ -122,7 +123,7 @@ async function build(): Promise<BridgesData> {
     const fresh = new Set(
       nodes
         .map((n) => n.id)
-        .filter((id) => reportsFor([id]).some((v) => now - ((v as BridgeMonView & { reportedAt?: number }).reportedAt ?? 0) < LIVE_MS)),
+        .filter((id) => reportsFor([id]).some((v: BridgeReportView) => now - (v.reportedAt ?? 0) < LIVE_MS)),
     );
     const views = await buildBridgeViews();
     const bridges = views.map((v) => {

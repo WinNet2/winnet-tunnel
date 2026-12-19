@@ -1,6 +1,5 @@
 import { getConfig, listNodes } from "@/lib/store";
-import { desiredFor, saveReport, tokenOk } from "@/lib/bridgereport";
-import type { BridgeMonView } from "@/lib/bridgeview";
+import { desiredFor, saveReport, tokenOk, type BridgeReportView } from "@/lib/bridgereport";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +22,7 @@ export async function POST(req: Request) {
 
     if (!Array.isArray(j.bridges) || j.bridges.length > 4) return Response.json({ ok: false }, { status: 400 });
     const bridges = j.bridges
-      .filter((b): b is BridgeMonView => !!b && typeof b === "object" && typeof (b as BridgeMonView).id === "string")
+      .filter((b): b is BridgeReportView => !!b && typeof b === "object" && typeof (b as BridgeReportView).id === "string")
       .slice(0, 4);
 
     saveReport(nodeId, bridges);

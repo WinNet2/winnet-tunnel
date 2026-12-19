@@ -7,6 +7,7 @@ import QuotaBar from "@/components/QuotaBar";
 import Pager, { SlidePage } from "@/components/Pager";
 import CdnMonitor from "./CdnMonitor";
 import CleanIpPicker from "./CleanIpPicker";
+import BridgeTimeline from "./BridgeTimeline";
 import { onCleanIpsChanged } from "@/lib/clean-sync";
 const PER_PAGE = 4;
 export default function BridgesPanel() {
@@ -31,7 +32,7 @@ export default function BridgesPanel() {
     }, []);
     useEffect(() => {
         void load();
-        const t = setInterval(() => { if (!document.hidden) void load(); }, 3000);
+        const t = setInterval(() => { if (!document.hidden) void load(); }, 5000);
         const vis = () => { if (!document.hidden) void load(); };
         document.addEventListener("visibilitychange", vis);
         return () => {
@@ -146,6 +147,7 @@ export default function BridgesPanel() {
                       </div>)}
                     <CdnMonitor b={b} variant="page" onData={setD} readOnly={onBridge}/>
                     {onBridge && <CleanIpPicker b={b} onData={setD}/>}
+                    <BridgeTimeline bridgeId={b.id} name={b.name}/>
                     {b.quota && (<QuotaBar usedBytes={b.quota.usedBytes} limitGb={b.quota.limitGb}/>)}
                     {onBridge && (<div className="flex justify-end">
                         <button className="btn btn-danger btn-sm" disabled={!!busy} onClick={() => remove(b.id, b.name)}>

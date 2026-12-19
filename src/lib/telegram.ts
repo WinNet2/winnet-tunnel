@@ -1,8 +1,9 @@
 import { execFile } from "node:child_process";
 import { decryptSecret } from "./secrets";
 import { getTg } from "./maintenance";
-import { getNotif } from "./notif";
-import { notifCategory } from "./notif-types";
+import { getNotif, isTelegramQuiet } from "./notif";
+import { NOTIF_LABEL, NOTIF_SAMPLE, notifBypassesQuiet, notifCategory, type NotifTgKey } from "./notif-types";
+import { getSetting, setSetting } from "./store";
 import type { Level } from "./maintenance-types";
 
 export interface Creds {
@@ -30,6 +31,75 @@ export interface TgUpdate {
 }
 
 const ICON: Record<Level, string> = { error: "🔴", warn: "🟠", ok: "🟢", info: "🔵" };
+
+const DIGEST_KEY = "notifDigest";
+const DIGEST_MAX = 120;
+const DIGEST_MAX_AGE_MS = 48 * 3600_000;
+
+/** اعلان‌های غیرحیاتی نگه‌داشته‌شده در بازه‌ی سکوت؛ پیام‌های تکراری با count جمع می‌شوند. */
+export interface TelegramDigestItem {
+  category: NotifTgKey;
+  level: Level;
+  scope: string;
+  message: string;
+  count: number;
+  firstAt: number;
+  lastAt: number;
+}
+
+export function formatTelegramDigest(items: TelegramDigestItem[]): string {
+  const total = items.reduce((n, x) => n + Math.max(1, x.count), 0);
+  let out = `🌙 WinNet · خلاصه‌ی اعلان‌های بازه‌ی سکوت (${total} رخداد)\n\n`;
+  let omitted = 0;
+  for (const item of items) {
+    const label = NOTIF_LABEL[item.category] ?? item.category;
+    const message = String(item.message ?? "").replace(/\s+/g, " ").trim().slice(0, 260);
+    const line = `${ICON[item.level] ?? ICON.info} ${label}${item.count > 1 ? ` ×${item.count}` : ""}\n${message}\n\n`;
+    if (out.length + line.length > 3900) {
+      omitted++;
+      continue;
+    }
+    out += line;
+  }
+  if (omitted) out += `… و ${omitted} عنوان دیگر\n`;
+  return out.trimEnd().slice(0, 3900);
+}
+
+async function queueTelegramDigest(level: Level, scope: string, category: NotifTgKey, message: string): Promise<void> {
+  const now = Date.now();
+  const raw = await getSetting<TelegramDigestItem[]>(DIGEST_KEY, []);
+  const items = (Array.isArray(raw) ? raw : []).filter(
+    (x) => x && typeof x.message === "string" && now - Number(x.lastAt || 0) < DIGEST_MAX_AGE_MS,
+  );
+  const same = items.find((x) => x.category === category && x.scope === scope && x.message === message);
+  if (same) {
+    same.count = Math.min(999, same.count + 1);
+    same.lastAt = now;
+  } else {
+    items.push({ category, level, scope, message, count: 1, firstAt: now, lastAt: now });
+  }
+  await setSetting(DIGEST_KEY, items.slice(-DIGEST_MAX));
+}
+
+/** ارسال خلاصه‌ی اعلان‌های بازه‌ی سکوت بعد از پایان آن؛ scheduler هر دقیقه صدا می‌زند. */
+export async function flushTelegramDigest(): Promise<boolean> {
+  const raw = await getSetting<TelegramDigestItem[]>(DIGEST_KEY, []);
+  if (!Array.isArray(raw) || raw.length === 0) return false;
+  if (await isTelegramQuiet()) return false;
+  const s = await getTg();
+  if (!s.enabled) return false;
+  const prefs = await getNotif();
+  const items = raw.filter((x) => prefs.telegram[x.category] === true);
+  if (!items.length) {
+    await setSetting(DIGEST_KEY, []);
+    return false;
+  }
+  const c = await creds();
+  if (!c) return false;
+  const r = await tgApi("sendMessage", { text: formatTelegramDigest(items) }, undefined, c);
+  if (r.ok) await setSetting(DIGEST_KEY, []);
+  return r.ok;
+}
 
 function curl(args: string[], timeoutSec: number): Promise<string> {
   return new Promise((resolve) => {
@@ -84,6 +154,10 @@ export async function forwardToTelegram(level: Level, scope: string, message: st
   if (!(await getNotif()).telegram[category]) return;
   const c = await creds();
   if (!c) return;
+  if (!notifBypassesQuiet(category, level) && (await isTelegramQuiet())) {
+    await queueTelegramDigest(level, scope, category as NotifTgKey, message);
+    return;
+  }
   await tgApi("sendMessage", { text: `${ICON[level]} WinNet · ${scope}\n${message}`.slice(0, 3900) }, undefined, c).catch(() => {});
 }
 
@@ -91,6 +165,18 @@ export async function sendTest(): Promise<TgResult> {
   const c = await creds();
   if (!c) return { ok: false, desc: "توکن یا Chat ID ذخیره نشده است." };
   return tgApi("sendMessage", { text: "✅ اتصال بات WinNet Tunnel برقرار است." }, undefined, c);
+}
+
+/** تست واقعی یک دسته‌ی تلگرام؛ فقط وقتی خود دسته و تلگرام در تنظیمات ذخیره‌شده فعال باشند. */
+export async function sendCategoryTest(category: NotifTgKey): Promise<TgResult> {
+  const s = await getTg();
+  if (!s.enabled) return { ok: false, desc: "تلگرام فعال نیست؛ ابتدا آن را فعال و ذخیره کنید." };
+  if (!(await getNotif()).telegram[category]) {
+    return { ok: false, desc: "ارسال تلگرام این دسته خاموش است؛ ابتدا کلید تلگرام را روشن و ذخیره کنید." };
+  }
+  const c = await creds();
+  if (!c) return { ok: false, desc: "توکن یا Chat ID ذخیره نشده است." };
+  return tgApi("sendMessage", { text: `🧪 WinNet · ${NOTIF_LABEL[category]}\n${NOTIF_SAMPLE[category]}` }, undefined, c);
 }
 
 /** بررسی مستقیم از تلگرام: فقط چت خصوصی ادمین مجاز است (نه گروه/کانال). chat.id را برمی‌گرداند. */

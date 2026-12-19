@@ -145,7 +145,7 @@ export default function ExitMonitor({ variant = "page" }: {
     useEffect(() => {
         // eslint-disable-next-line react-hooks/set-state-in-effect
         void load();
-        const t = setInterval(load, 10000);
+        const t = setInterval(load, 15000);
         return () => clearInterval(t);
     }, [load]);
     async function run(key: string, fn: () => Promise<R>, okText: string): Promise<R | null> {
